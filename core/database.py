@@ -1,0 +1,167 @@
+import sqlite3
+from contextlib import contextmanager
+from core.config import DATABASE_PATH
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('teacher', 'student')),
+    display_name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS courses (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (created_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS course_teachers (
+    course_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    assigned_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (course_id, user_id),
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS course_students (
+    course_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (course_id, user_id),
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS assistants (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    instructions TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT 'gpt-3.5-turbo',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS chats (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL,
+    assistant_id TEXT,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT 'New Chat',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    FOREIGN KEY (assistant_id) REFERENCES assistants(id) ON DELETE SET NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    filepath TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT '',
+    uploaded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    FOREIGN KEY (uploaded_by) REFERENCES users(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_courses_created_by ON courses(created_by);
+CREATE INDEX IF NOT EXISTS idx_course_teachers_user ON course_teachers(user_id);
+CREATE INDEX IF NOT EXISTS idx_course_students_user ON course_students(user_id);
+CREATE INDEX IF NOT EXISTS idx_assistants_course ON assistants(course_id);
+CREATE INDEX IF NOT EXISTS idx_chats_course ON chats(course_id);
+CREATE INDEX IF NOT EXISTS idx_chats_user ON chats(user_id);
+CREATE INDEX IF NOT EXISTS idx_chats_assistant ON chats(assistant_id);
+CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id);
+CREATE INDEX IF NOT EXISTS idx_documents_course ON documents(course_id);
+"""
+
+
+@contextmanager
+def get_db():
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def dict_from_row(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    return dict(row)
+
+
+def init_db():
+    with get_db() as conn:
+        conn.executescript(SCHEMA_SQL)
+
+
+def seed_demo_data():
+    """Seed default users and a demo course if the DB is empty."""
+    from uuid import uuid4
+
+    with get_db() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if count > 0:
+            return
+
+        teacher_id = str(uuid4())
+        student_id = str(uuid4())
+        course_id = str(uuid4())
+        assistant_id = str(uuid4())
+
+        conn.execute(
+            "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+            (teacher_id, "teacher1", "teacher", "Demo Teacher", ""),
+        )
+        conn.execute(
+            "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+            (student_id, "student1", "student", "Demo Student", ""),
+        )
+
+        conn.execute(
+            "INSERT INTO courses (id, title, description, created_by) VALUES (?, ?, ?, ?)",
+            (course_id, "Introduction to AI", "A foundational course on artificial intelligence concepts.", teacher_id),
+        )
+        conn.execute(
+            "INSERT INTO course_teachers (course_id, user_id) VALUES (?, ?)",
+            (course_id, teacher_id),
+        )
+        conn.execute(
+            "INSERT INTO course_students (course_id, user_id) VALUES (?, ?)",
+            (course_id, student_id),
+        )
+
+        conn.execute(
+            "INSERT INTO assistants (id, course_id, name, instructions, created_by) VALUES (?, ?, ?, ?, ?)",
+            (assistant_id, course_id, "AI Tutor", "You are a helpful AI tutor for this course.", teacher_id),
+        )
