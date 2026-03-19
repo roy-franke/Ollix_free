@@ -1,0 +1,405 @@
+import { useState, useRef, useEffect } from "react";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Badge } from "@/components/ui/badge";
+import {
+  Users,
+  BookOpen,
+  Link2,
+  Plus,
+  RefreshCw,
+  CheckCircle,
+  XCircle,
+} from "lucide-react";
+
+export default function AdminPanel() {
+  const [tab, setTab] = useState("users");
+
+  const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [role, setRole] = useState("");
+
+  const [courseTitle, setCourseTitle] = useState("");
+  const [courseDesc, setCourseDesc] = useState("");
+
+  const [teacherCourseId, setTeacherCourseId] = useState("");
+  const [teacherId, setTeacherId] = useState("");
+  const [studentCourseId, setStudentCourseId] = useState("");
+  const [studentId, setStudentId] = useState("");
+
+  const [busy, setBusy] = useState(false);
+  const prevUpdate = useRef(props._updateId);
+
+  useEffect(() => {
+    if (props._updateId !== undefined && props._updateId !== prevUpdate.current) {
+      prevUpdate.current = props._updateId;
+      setBusy(false);
+      if (props.messageType === "success") {
+        setUsername("");
+        setDisplayName("");
+        setRole("");
+        setCourseTitle("");
+        setCourseDesc("");
+        setTeacherCourseId("");
+        setTeacherId("");
+        setStudentCourseId("");
+        setStudentId("");
+      }
+    }
+  }, [props._updateId, props.messageType]);
+
+  async function doAction(name, payload) {
+    setBusy(true);
+    try {
+      await callAction({ name, payload });
+    } catch {
+      setBusy(false);
+    }
+  }
+
+  const users = props.users || [];
+  const courses = props.courses || [];
+  const teachers = props.teachers || [];
+  const students = props.students || [];
+
+  const sel =
+    "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus:outline-none focus:ring-1 focus:ring-ring";
+
+  const tabs = [
+    { id: "users", label: "Users", Icon: Users },
+    { id: "courses", label: "Courses", Icon: BookOpen },
+    { id: "assign", label: "Assign", Icon: Link2 },
+  ];
+
+  return (
+    <div className="flex flex-col gap-3 p-2 min-w-0">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold tracking-tight">Admin Panel</h2>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => doAction("admin_panel_refresh", {})}
+          disabled={busy}
+          title="Refresh data"
+        >
+          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
+        </Button>
+      </div>
+
+      {props.message && (
+        <div
+          className={`flex items-start gap-2 px-3 py-2 rounded-md text-sm ${
+            props.messageType === "success"
+              ? "bg-green-500/15 text-green-700 dark:text-green-400"
+              : "bg-destructive/15 text-destructive"
+          }`}
+        >
+          {props.messageType === "success" ? (
+            <CheckCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+          ) : (
+            <XCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+          )}
+          <span>{props.message}</span>
+        </div>
+      )}
+
+      <div className="flex gap-1 border-b pb-1">
+        {tabs.map((t) => (
+          <Button
+            key={t.id}
+            variant={tab === t.id ? "secondary" : "ghost"}
+            size="sm"
+            onClick={() => setTab(t.id)}
+            className="gap-1.5 text-xs"
+          >
+            <t.Icon className="h-3.5 w-3.5" />
+            {t.label}
+          </Button>
+        ))}
+      </div>
+
+      {/* ── Users ── */}
+      {tab === "users" && (
+        <div className="flex flex-col gap-3">
+          <Card>
+            <CardHeader className="py-3 px-4">
+              <CardTitle className="text-sm font-medium">
+                Users ({users.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 pb-3 pt-0">
+              {users.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No users yet.</p>
+              ) : (
+                <div className="flex flex-col gap-1 max-h-52 overflow-y-auto">
+                  {users.map((u) => (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between text-sm py-1 border-b last:border-0"
+                    >
+                      <span className="font-medium truncate max-w-[45%]">
+                        {u.username}
+                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-muted-foreground text-xs truncate max-w-[80px]">
+                          {u.display_name}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] px-1.5">
+                          {u.role}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="py-3 px-4">
+              <CardTitle className="text-sm font-medium">Create User</CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 pb-3 pt-0 flex flex-col gap-2.5">
+              <div>
+                <Label className="text-xs mb-1">Username *</Label>
+                <Input
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="username"
+                  className="h-8 text-sm"
+                />
+              </div>
+              <div>
+                <Label className="text-xs mb-1">Display Name</Label>
+                <Input
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="Optional"
+                  className="h-8 text-sm"
+                />
+              </div>
+              <div>
+                <Label className="text-xs mb-1">Role *</Label>
+                <select
+                  className={sel}
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                >
+                  <option value="">Select role</option>
+                  <option value="admin">admin</option>
+                  <option value="teacher">teacher</option>
+                  <option value="student">student</option>
+                </select>
+              </div>
+              <Button
+                size="sm"
+                onClick={() =>
+                  doAction("admin_panel_create_user", {
+                    username: username.trim(),
+                    display_name: displayName.trim(),
+                    role,
+                  })
+                }
+                disabled={busy || !username.trim() || !role}
+                className="gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" /> Create User
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* ── Courses ── */}
+      {tab === "courses" && (
+        <div className="flex flex-col gap-3">
+          <Card>
+            <CardHeader className="py-3 px-4">
+              <CardTitle className="text-sm font-medium">
+                Courses ({courses.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 pb-3 pt-0">
+              {courses.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No courses yet.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1 max-h-52 overflow-y-auto">
+                  {courses.map((c) => (
+                    <div
+                      key={c.id}
+                      className="text-sm py-1.5 border-b last:border-0"
+                    >
+                      <span className="font-medium">{c.title}</span>
+                      {c.description && (
+                        <p className="text-xs text-muted-foreground truncate">
+                          {c.description}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="py-3 px-4">
+              <CardTitle className="text-sm font-medium">
+                Create Course
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 pb-3 pt-0 flex flex-col gap-2.5">
+              <div>
+                <Label className="text-xs mb-1">Title *</Label>
+                <Input
+                  value={courseTitle}
+                  onChange={(e) => setCourseTitle(e.target.value)}
+                  placeholder="Course title"
+                  className="h-8 text-sm"
+                />
+              </div>
+              <div>
+                <Label className="text-xs mb-1">Description</Label>
+                <Input
+                  value={courseDesc}
+                  onChange={(e) => setCourseDesc(e.target.value)}
+                  placeholder="Optional"
+                  className="h-8 text-sm"
+                />
+              </div>
+              <Button
+                size="sm"
+                onClick={() =>
+                  doAction("admin_panel_create_course", {
+                    title: courseTitle.trim(),
+                    description: courseDesc.trim(),
+                  })
+                }
+                disabled={busy || !courseTitle.trim()}
+                className="gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" /> Create Course
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* ── Assignments ── */}
+      {tab === "assign" && (
+        <div className="flex flex-col gap-3">
+          <Card>
+            <CardHeader className="py-3 px-4">
+              <CardTitle className="text-sm font-medium">
+                Assign Teacher to Course
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 pb-3 pt-0 flex flex-col gap-2.5">
+              <div>
+                <Label className="text-xs mb-1">Course</Label>
+                <select
+                  className={sel}
+                  value={teacherCourseId}
+                  onChange={(e) => setTeacherCourseId(e.target.value)}
+                >
+                  <option value="">Select course</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs mb-1">Teacher</Label>
+                <select
+                  className={sel}
+                  value={teacherId}
+                  onChange={(e) => setTeacherId(e.target.value)}
+                >
+                  <option value="">Select teacher</option>
+                  {teachers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.username} ({u.display_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                size="sm"
+                onClick={() =>
+                  doAction("admin_panel_assign_teacher", {
+                    course_id: teacherCourseId,
+                    teacher_id: teacherId,
+                  })
+                }
+                disabled={busy || !teacherCourseId || !teacherId}
+                className="gap-1.5"
+              >
+                Assign Teacher
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="py-3 px-4">
+              <CardTitle className="text-sm font-medium">
+                Assign Student to Course
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-4 pb-3 pt-0 flex flex-col gap-2.5">
+              <div>
+                <Label className="text-xs mb-1">Course</Label>
+                <select
+                  className={sel}
+                  value={studentCourseId}
+                  onChange={(e) => setStudentCourseId(e.target.value)}
+                >
+                  <option value="">Select course</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs mb-1">Student</Label>
+                <select
+                  className={sel}
+                  value={studentId}
+                  onChange={(e) => setStudentId(e.target.value)}
+                >
+                  <option value="">Select student</option>
+                  {students.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.username} ({u.display_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                size="sm"
+                onClick={() =>
+                  doAction("admin_panel_assign_student", {
+                    course_id: studentCourseId,
+                    student_id: studentId,
+                  })
+                }
+                disabled={busy || !studentCourseId || !studentId}
+                className="gap-1.5"
+              >
+                Assign Student
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

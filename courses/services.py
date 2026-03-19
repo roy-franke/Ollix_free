@@ -1,4 +1,4 @@
-from auth.models import get_user
+from auth.models import get_user, get_user_by_username
 from courses.models import (
     create_course,
     assign_teacher,
@@ -6,18 +6,23 @@ from courses.models import (
     remove_student,
     get_courses_for_user,
     get_course,
+    list_courses,
+    get_course_students,
 )
-from courses.access import require_teacher_access, AccessDenied
+from courses.access import require_admin, require_teacher_access, require_admin_or_teacher_in_course, AccessDenied
 
 
-def create_course_with_teacher(title: str, description: str, teacher_id: str) -> dict:
-    """Create a course and automatically assign the creator as a teacher."""
-    user = get_user(teacher_id)
-    if user is None or user["role"] != "teacher":
-        raise AccessDenied("Only teachers can create courses")
-
-    course = create_course(title, description, teacher_id)
-    assign_teacher(course["id"], teacher_id)
+def create_course_admin(
+    title: str,
+    description: str,
+    admin_id: str,
+    initial_teacher_id: str | None = None,
+) -> dict:
+    """Create a course. Admin only. Optionally assign an initial teacher."""
+    require_admin(admin_id)
+    course = create_course(title, description, admin_id)
+    if initial_teacher_id:
+        assign_teacher(course["id"], initial_teacher_id)
     return course
 
 
@@ -40,8 +45,46 @@ def get_accessible_courses(user_id: str) -> list[dict]:
     return get_courses_for_user(user_id)
 
 
+def list_courses_as_admin(admin_id: str) -> list[dict]:
+    """List all courses. Admin only."""
+    require_admin(admin_id)
+    return list_courses()
+
+
+def assign_teacher_as_admin(course_id: str, teacher_id: str, admin_id: str) -> bool:
+    """Assign a teacher to a course. Admin only. Target must be a teacher."""
+    require_admin(admin_id)
+    user = get_user(teacher_id)
+    if user is None or user["role"] != "teacher":
+        raise ValueError("Target user is not a teacher")
+    return assign_teacher(course_id, teacher_id)
+
+
+def assign_student_as_admin(course_id: str, student_id: str, admin_id: str) -> bool:
+    """Enroll a student in a course. Admin only. Target must be a student."""
+    require_admin(admin_id)
+    user = get_user(student_id)
+    if user is None or user["role"] != "student":
+        raise ValueError("Target user is not a student")
+    return assign_student(course_id, student_id)
+
+
 def get_course_detail(course_id: str, user_id: str) -> dict | None:
     """Get course detail with membership check."""
     from courses.access import require_course_access
     require_course_access(user_id, course_id)
     return get_course(course_id)
+
+
+def get_course_enrolled_students(course_id: str, user_id: str) -> list[dict]:
+    """List students enrolled in a course. Admin or course teacher only."""
+    require_admin_or_teacher_in_course(user_id, course_id)
+    return get_course_students(course_id)
+
+
+def find_student_by_username(username: str) -> dict | None:
+    """Look up a student by username. Returns None if not found or not a student."""
+    user = get_user_by_username(username)
+    if user is None or user["role"] != "student":
+        return None
+    return user

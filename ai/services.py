@@ -1,9 +1,9 @@
-from courses.access import require_course_access, require_teacher_access
+from courses.access import require_course_access, require_teacher_access, require_admin_or_teacher_in_course
 from ai import models as ai_models
 
 
 # ---------------------------------------------------------------------------
-# Assistants (course-scoped, teacher-managed)
+# Assistants (course-scoped, teacher-managed, admin override)
 # ---------------------------------------------------------------------------
 
 def create_course_assistant(
@@ -13,7 +13,7 @@ def create_course_assistant(
     user_id: str,
     model: str = "gpt-3.5-turbo",
 ) -> dict:
-    require_teacher_access(user_id, course_id)
+    require_admin_or_teacher_in_course(user_id, course_id)
     return ai_models.create_assistant(course_id, name, instructions, user_id, model)
 
 
@@ -26,7 +26,7 @@ def update_course_assistant(assistant_id: str, user_id: str, **kwargs) -> dict |
     assistant = ai_models.get_assistant(assistant_id)
     if assistant is None:
         return None
-    require_teacher_access(user_id, assistant["course_id"])
+    require_admin_or_teacher_in_course(user_id, assistant["course_id"])
     return ai_models.update_assistant(assistant_id, **kwargs)
 
 
@@ -34,7 +34,7 @@ def delete_course_assistant(assistant_id: str, user_id: str) -> bool:
     assistant = ai_models.get_assistant(assistant_id)
     if assistant is None:
         return False
-    require_teacher_access(user_id, assistant["course_id"])
+    require_admin_or_teacher_in_course(user_id, assistant["course_id"])
     return ai_models.delete_assistant(assistant_id)
 
 
@@ -82,7 +82,7 @@ def upload_course_document(
     user_id: str,
     mime_type: str = "",
 ) -> dict:
-    require_teacher_access(user_id, course_id)
+    require_admin_or_teacher_in_course(user_id, course_id)
     return ai_models.create_document(course_id, filename, filepath, user_id, mime_type)
 
 
@@ -95,5 +95,5 @@ def delete_course_document(document_id: str, user_id: str) -> bool:
     doc = ai_models.get_document(document_id)
     if doc is None:
         return False
-    require_teacher_access(user_id, doc["course_id"])
+    require_admin_or_teacher_in_course(user_id, doc["course_id"])
     return ai_models.delete_document(document_id)

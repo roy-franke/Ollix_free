@@ -6,7 +6,7 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('teacher', 'student')),
+    role TEXT NOT NULL CHECK(role IN ('admin', 'teacher', 'student')),
     display_name TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -120,48 +120,92 @@ def dict_from_row(row: sqlite3.Row | None) -> dict | None:
     return dict(row)
 
 
+def _migrate_users_role_constraint(conn):
+    """Migrate users table to support admin role (SQLite cannot ALTER CHECK)."""
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("""
+            CREATE TABLE users_new (
+                id TEXT PRIMARY KEY,
+                username TEXT UNIQUE NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'teacher', 'student')),
+                display_name TEXT NOT NULL DEFAULT '',
+                password_hash TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+        """)
+        conn.execute("INSERT INTO users_new SELECT * FROM users")
+        conn.execute("DROP TABLE users")
+        conn.execute("ALTER TABLE users_new RENAME TO users")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _needs_role_migration(conn) -> bool:
+    """Check if users table has old role constraint (teacher/student only)."""
+    cursor = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'")
+    row = cursor.fetchone()
+    if row is None:
+        return False
+    sql = row[0] or ""
+    return "'admin'" not in sql
+
+
 def init_db():
     with get_db() as conn:
         conn.executescript(SCHEMA_SQL)
+        if _needs_role_migration(conn):
+            _migrate_users_role_constraint(conn)
 
 
 def seed_demo_data():
-    """Seed default users and a demo course if the DB is empty."""
+    """Seed default users and a demo course if the DB is empty. Ensures admin exists for migrated DBs."""
     from uuid import uuid4
 
     with get_db() as conn:
         count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if count > 0:
-            return
+        admin_exists = conn.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone() is not None
 
-        teacher_id = str(uuid4())
-        student_id = str(uuid4())
-        course_id = str(uuid4())
-        assistant_id = str(uuid4())
+        if count == 0:
+            teacher_id = str(uuid4())
+            student_id = str(uuid4())
+            admin_id = str(uuid4())
+            course_id = str(uuid4())
+            assistant_id = str(uuid4())
 
-        conn.execute(
-            "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-            (teacher_id, "teacher1", "teacher", "Demo Teacher", ""),
-        )
-        conn.execute(
-            "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-            (student_id, "student1", "student", "Demo Student", ""),
-        )
+            conn.execute(
+                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+                (admin_id, "admin1", "admin", "Demo Admin", ""),
+            )
+            conn.execute(
+                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+                (teacher_id, "teacher1", "teacher", "Demo Teacher", ""),
+            )
+            conn.execute(
+                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+                (student_id, "student1", "student", "Demo Student", ""),
+            )
 
-        conn.execute(
-            "INSERT INTO courses (id, title, description, created_by) VALUES (?, ?, ?, ?)",
-            (course_id, "Introduction to AI", "A foundational course on artificial intelligence concepts.", teacher_id),
-        )
-        conn.execute(
-            "INSERT INTO course_teachers (course_id, user_id) VALUES (?, ?)",
-            (course_id, teacher_id),
-        )
-        conn.execute(
-            "INSERT INTO course_students (course_id, user_id) VALUES (?, ?)",
-            (course_id, student_id),
-        )
+            conn.execute(
+                "INSERT INTO courses (id, title, description, created_by) VALUES (?, ?, ?, ?)",
+                (course_id, "Introduction to AI", "A foundational course on artificial intelligence concepts.", teacher_id),
+            )
+            conn.execute(
+                "INSERT INTO course_teachers (course_id, user_id) VALUES (?, ?)",
+                (course_id, teacher_id),
+            )
+            conn.execute(
+                "INSERT INTO course_students (course_id, user_id) VALUES (?, ?)",
+                (course_id, student_id),
+            )
 
-        conn.execute(
-            "INSERT INTO assistants (id, course_id, name, instructions, created_by) VALUES (?, ?, ?, ?, ?)",
-            (assistant_id, course_id, "AI Tutor", "You are a helpful AI tutor for this course.", teacher_id),
-        )
+            conn.execute(
+                "INSERT INTO assistants (id, course_id, name, instructions, created_by) VALUES (?, ?, ?, ?, ?)",
+                (assistant_id, course_id, "AI Tutor", "You are a helpful AI tutor for this course.", teacher_id),
+            )
+        elif not admin_exists:
+            admin_id = str(uuid4())
+            conn.execute(
+                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+                (admin_id, "admin1", "admin", "Demo Admin", ""),
+            )
