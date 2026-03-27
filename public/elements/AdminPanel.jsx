@@ -21,6 +21,7 @@ export default function AdminPanel() {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [role, setRole] = useState("");
+  const [studentGroup, setStudentGroup] = useState("");
 
   const [courseTitle, setCourseTitle] = useState("");
   const [courseDesc, setCourseDesc] = useState("");
@@ -41,6 +42,7 @@ export default function AdminPanel() {
         setUsername("");
         setDisplayName("");
         setRole("");
+        setStudentGroup("");
         setCourseTitle("");
         setCourseDesc("");
         setTeacherCourseId("");
@@ -194,6 +196,20 @@ export default function AdminPanel() {
                   <option value="student">student</option>
                 </select>
               </div>
+              {role === "student" ? (
+                <div>
+                  <Label className="text-xs mb-1">Student group</Label>
+                  <Input
+                    value={studentGroup}
+                    onChange={(e) => setStudentGroup(e.target.value)}
+                    placeholder="e.g. Biology, Chemistry"
+                    className="h-8 text-sm"
+                  />
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    Used for bulk enroll in Workspace (same label for everyone in the cohort).
+                  </p>
+                </div>
+              ) : null}
               <Button
                 size="sm"
                 onClick={() =>
@@ -201,6 +217,7 @@ export default function AdminPanel() {
                     username: username.trim(),
                     display_name: displayName.trim(),
                     role,
+                    student_group: studentGroup.trim(),
                   })
                 }
                 disabled={busy || !username.trim() || !role}

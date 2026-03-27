@@ -32,14 +32,15 @@ def create_user_as_admin(
     role: str,
     display_name: str = "",
     password_hash: str = "",
+    student_group: str = "",
 ) -> dict:
-    """Create a user. Admin only."""
+    """Create a user. Admin only. For students, optional student_group (e.g. Biology) for roster cohorts."""
     require_admin(admin_id)
     if role not in VALID_ROLES:
         raise ValueError(f"Invalid role. Must be one of: {', '.join(VALID_ROLES)}")
     if get_user_by_username(username) is not None:
         raise ValueError("Username already exists")
-    return _create_user(username, role, display_name or username, password_hash)
+    return _create_user(username, role, display_name or username, password_hash, student_group)
 
 
 def list_users_as_admin(admin_id: str, role: str | None = None) -> list[dict]:

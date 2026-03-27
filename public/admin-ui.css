@@ -1,28 +1,166 @@
-/* Admin Settings button - visually integrated with Chainlit header controls */
+/* Fixed left app dock — always on top of Chainlit so Workspace / Admin stay visible */
+#ollix-app-dock {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 15rem;
+  max-width: min(15rem, 40vw);
+  z-index: 2147483000;
+  box-sizing: border-box;
+  padding: 3.75rem 0.5rem 1rem;
+  background: color-mix(in srgb, var(--background, #ffffff) 94%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-right: 1px solid rgba(0, 0, 0, 0.12);
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-shadow: 4px 0 20px rgba(0, 0, 0, 0.08);
+  pointer-events: auto;
+}
+
+#ollix-app-dock .ollix-sidebar-rail {
+  border-bottom: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.ollix-sidebar-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.35rem 0.25rem 0.65rem;
+  margin: 0;
+}
+
+.ollix-sidebar-rail-hint {
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(128, 128, 128, 0.95);
+  padding: 0.25rem 0.5rem 0.5rem;
+}
+
+.ollix-sidebar-nav-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.45rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ollix-sidebar-nav-item:hover {
+  background: rgba(128, 128, 128, 0.12);
+  border-color: rgba(128, 128, 128, 0.15);
+}
+
+.ollix-sidebar-nav-item:active {
+  background: rgba(128, 128, 128, 0.2);
+}
+
+.ollix-sidebar-nav-icon {
+  flex-shrink: 0;
+  opacity: 0.92;
+}
+
+.ollix-sidebar-nav-label {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Reserve space for the dock (class toggled from admin-ui.js) */
+body.ollix-dock-padding {
+  padding-left: 15rem;
+  box-sizing: border-box;
+}
+
+/* Legacy header buttons (unused) */
+.ollix-header-tool-btn,
 .ollix-admin-btn {
   display: inline-flex;
   align-items: center;
   padding: 0.375rem 0.625rem;
   font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1;
-  color: inherit;
-  background: transparent;
-  border: 1px solid rgba(128, 128, 128, 0.3);
+}
+
+/* Students: hide Chainlit chat profile / model selector; assistant (class) picker replaces it */
+.ollix-hide-chainlit-profile {
+  display: none !important;
+}
+
+.ollix-student-course-wrap,
+.ollix-student-assistant-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.15rem;
+  margin-right: 0.5rem;
+  max-width: min(28rem, 70vw);
+}
+
+.ollix-header-assistant-only {
+  max-width: min(12rem, 38vw);
+}
+
+/* When the real header cannot be found (single chat profile, non-semantic markup), keep selector usable. */
+.ollix-student-course-wrap.ollix-student-course-fallback {
+  position: fixed;
+  top: 0.65rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483646;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0.15rem 0.35rem;
   border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--background, #fff) 88%, transparent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.ollix-student-course-select,
+.ollix-student-assistant-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  line-height: 1.25;
+  padding: 0.35rem 1.35rem 0.35rem 0.15rem;
+  margin: 0;
   cursor: pointer;
+  max-width: 100%;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s;
-  opacity: 0.85;
+  overflow: hidden;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.15rem center;
+  background-size: 0.65rem;
 }
-.ollix-admin-btn:hover {
-  background: rgba(128, 128, 128, 0.15);
-  border-color: rgba(128, 128, 128, 0.5);
-  opacity: 1;
+
+.ollix-student-course-select:focus,
+.ollix-student-assistant-select:focus {
+  outline: none;
+  opacity: 0.92;
 }
-.ollix-admin-btn:active {
-  background: rgba(128, 128, 128, 0.25);
-}
-.ollix-admin-btn svg {
-  flex-shrink: 0;
+
+.ollix-student-course-select:disabled,
+.ollix-student-assistant-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

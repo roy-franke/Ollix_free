@@ -1,34 +1,35 @@
 # Architecture Review of Ollix Free
 
-> **Last updated:** After admin side panel implementation (`cl.CustomElement` + `cl.ElementSidebar` with `AdminPanel.jsx`).
+> **Last updated:** 2026-03-27 — Comprehensive login page cleanup (`cleanupForLoginPage()`) in `admin-ui.js` replaces the earlier shallow guard; now nukes dock, course/assistant selectors, Chainlit profile comboboxes, **and** all `sessionStorage` keys on every login page detection cycle. Cache-busting `?v=2` added to `custom_js`/`custom_css` in `config.toml`.
 
 ## 1. High-Level Structure
 
 **Backend:** Pure Python, service-layered, running on **Chainlit** (a Python chat-UI framework). There are no REST/HTTP endpoints — all user interaction flows through Chainlit's decorator-based event hooks (`@cl.on_chat_start`, `@cl.on_message`, `@cl.action_callback`).
 
-**Frontend:** Chainlit's built-in chat interface, enhanced with custom JS/CSS loaded from `public/` and a custom React element in `public/elements/`. All roles see the same course-select → assistant-select → chat flow on login. For **admin**, a custom "Admin" button (with gear icon) is injected into the top-right header area via `public/admin-ui.js`. Clicking the button (or typing `/admin`) opens a dedicated **Admin Panel** in Chainlit's sidebar via `cl.ElementSidebar` + `cl.CustomElement`. The sidebar renders `public/elements/AdminPanel.jsx` — a tabbed React panel with Users, Courses, and Assignments sections. Non-admin users do not see the button or the panel.
+**Frontend:** Chainlit chat plus **custom JS/CSS** and two **custom React elements** in `public/elements/`. **Management is separated from chat:** teachers and admins use **Workspace** (course-scoped dashboard in `cl.ElementSidebar` + `WorkspacePanel.jsx`) for assistants, documents, and enrollment; admins also use **Admin** (same sidebar pattern + `AdminPanel.jsx`) for users and global course assignments. **Chat** is only for assistant threads and placeholder replies. A **fixed left dock** (`#ollix-app-dock`) shows **Workspace** + **Admin** (admin only); it discovers role via `data-ollix-role` with a **shadow-DOM–deep** query (Chainlit often nests messages under open shadow roots) and toggles `body.ollix-dock-padding` so content is not covered. Nav actions still submit **`/workspace`** / **`/admin`** through the composer (with optional suppression of the slash-only user bubble in JS). **Students** get no dock, no `/workspace`; `/workspace` → "Unknown command." **Students** see course → assistant → chat only.
 
 **Folder structure:**
 
 | Path | Purpose |
 |---|---|
-| `app.py` | Chainlit entry point — auth callback, `/admin` handler, `_open_admin_panel` / `_refresh_admin_panel` helpers, admin panel action callbacks (via `callAction`), legacy chat-based admin callbacks (fallback), role marker for frontend, chat flow, AccessDenied handling |
-| `core/config.py` | Env vars: DB path, demo passwords (admin, teacher, student) |
+| `app.py` | Chainlit entry — auth, **`/admin`** / **`/workspace`**, `_open_admin_panel` / `_refresh_admin_panel`, `_open_workspace_panel` / `_refresh_workspace_panel`, `admin_panel_*`, **`workspace_*`** callbacks, legacy chat `admin_*` actions, `on_chat_start`, `select_course` / `select_assistant` (chat actions only for staff — no in-chat course management), `_role_marker()`, Phase 1 placeholder replies; `_admin_menu_actions()` unused |
+| `core/config.py` | `DATABASE_PATH` (default `ollix.db` under project root), `DEMO_*_PASSWORD` env vars |
 | `core/database.py` | SQLite schema, connection manager, seed data, role migration |
 | `auth/models.py` | User CRUD (create, get, list) |
 | `auth/services.py` | Login authentication, user management (create/list, admin-only), role validation, duplicate-username check |
 | `courses/models.py` | Course CRUD, teacher/student assignment, membership queries |
-| `courses/services.py` | Course business logic: create_course_admin, list_courses_as_admin, assign_teacher_as_admin, assign_student_as_admin |
+| `courses/services.py` | Course business logic: create_course_admin, list_courses_as_admin, assign_teacher_as_admin, assign_student_as_admin, **enroll_student_in_course**, **unenroll_student_from_course**, **unenroll_student_as_admin** (admin-only remove), **get_course_enrolled_students**, **find_student_by_username** |
 | `courses/access.py` | RBAC guards: require_admin, require_role, require_admin_or_teacher_in_course, course access (admin can access any course) |
 | `ai/models.py` | Assistant, chat, message, document CRUD |
 | `ai/services.py` | AI business logic with course-scoped access checks (admin override for teacher actions) |
 | `verify_setup.py` | RBAC verification script (course creation, user mgmt, assistants, documents) |
-| `public/admin-ui.js` | Custom JS: detects admin role from hidden `data-ollix-role` span, injects "Admin" button into Chainlit header, triggers `/admin` via `#chat-input` + `#chat-submit` |
-| `public/admin-ui.css` | Styles for the injected Admin button (transparent, subtle border, matches Chainlit header) |
-| `public/elements/AdminPanel.jsx` | Custom React element: tabbed admin panel (Users, Courses, Assignments) rendered in the sidebar; uses shadcn UI components + `callAction` to invoke backend callbacks |
-| `.chainlit/config.toml` | Chainlit config: `custom_js`, `custom_css`, `unsafe_allow_html = true` for role marker |
-| `ollix/` | **Empty directory** — dead/unused |
-| `.chainlit/` | Chainlit framework config + translations |
+| `public/admin-ui.js` | Fixed **`#ollix-app-dock`**: **Workspace** + **Admin** (admin only); **`queryShadowDeep`** for `data-ollix-role`; `sessionStorage` cache; debounced inject + 5s poll; submits `/workspace` / `/admin` via composer; **`cleanupForLoginPage()`** — comprehensive login page guard that removes dock, course/assistant `<select>` wrap, any `data-ollix-*` injected elements, hides Chainlit's own header comboboxes, and wipes all `sessionStorage` keys; runs from both the debounced `scheduleInject` callback and the 5s `setInterval` |
+| `public/admin-ui.css` | Dock layout, **`body.ollix-dock-padding`**, nav rows; optional legacy `.ollix-header-tool-btn` rules |
+| `public/elements/AdminPanel.jsx` | Custom element: Users / Courses / Assignments; `callAction` → `admin_panel_*` |
+| `public/elements/WorkspacePanel.jsx` | Custom element: course picker, assistants (create form), documents (list/upload via chat prompt/delete), students (enroll by username, remove); admin vs teacher props; `callAction` → `workspace_*` |
+| `.chainlit/config.toml` | Chainlit config: `custom_js`, `custom_css` (with `?v=2` cache-bust), `unsafe_allow_html = true` for role marker |
+| `ollix.db` (default) | SQLite database path from `DATABASE_PATH` in `core/config.py` (default: project root / `ollix.db`). There is **no** `ollix/` package directory in this repo. |
+| `.chainlit/` | Chainlit framework config (incl. `generated_by` / Chainlit version metadata) + translations |
 | `.files/` | Chainlit element file storage — required by `cl.ElementSidebar.set_elements()` to persist element content for frontend retrieval; created at startup via `os.makedirs(".files", exist_ok=True)` |
 
 ---
@@ -41,8 +42,8 @@
 - **Where defined:** Schema CHECK constraint (`'admin'`), seed data in `core/database.py`, auth in `auth/services.py` via `_password_for_role()`
 - **Where stored:** `users.role = 'admin'` in SQLite. Schema: `CHECK(role IN ('admin', 'teacher', 'student'))`
 - **Where enforced in backend:** `courses/access.py` → `require_admin()` for course creation, user management, list courses, assign teacher/student. `require_admin_or_teacher_in_course()` allows admin override for assistant/document operations.
-- **Where reflected in frontend:** Admin sees course selection on login (same as teacher/student); can chat in any course. An "Admin" button (gear icon) is injected into the top-right header via `public/admin-ui.js` — clicking it sends `/admin` to the chat, which opens the **Admin Panel** in Chainlit's sidebar (via `cl.ElementSidebar` + `cl.CustomElement("AdminPanel")`). The sidebar renders `AdminPanel.jsx`, a tabbed React panel with Users, Courses, and Assignments sections. Panel actions use `callAction` to invoke backend callbacks (`admin_panel_create_user`, `admin_panel_create_course`, `admin_panel_assign_teacher`, `admin_panel_assign_student`, `admin_panel_refresh`). The button only appears for admin. Fallback: typing `/admin` still works. Legacy chat-based admin actions (`admin_list_users`, etc.) also remain as fallback.
-- **Issues/gaps:** Teacher/student cleanup (unenroll, remove teacher) not yet in UI.
+- **Where reflected in frontend:** Course selection (or no-courses welcome with **Admin** / **Workspace** in the **left dock** + `/admin` / `/workspace` fallbacks). **Admin** in the dock opens **`AdminPanel`** (`cl.ElementSidebar` + `cl.CustomElement("AdminPanel")`); **Workspace** opens **`WorkspacePanel`** for **all courses** (`list_courses_as_admin`). `callAction` targets `admin_panel_*`. Legacy chat `admin_list_users`, etc. remain. `_admin_menu_actions()` is still **unused**. Opening panels sends **no** extra “panel opened” chat line from the backend.
+- **Issues/gaps:** Remove-teacher UI not implemented (assign only). **Workspace** is the staff dashboard: assistants, documents, enrolled students (admin may **remove** via `unenroll_student_as_admin`), enroll by username uses **`assign_student_as_admin`**. User assignment UX is split: rosters also manageable in Workspace; bulk assign in Admin panel.
 
 ### Teacher
 
@@ -50,8 +51,8 @@
 - **Where defined:** Schema CHECK constraint (`'teacher'`), seed data in `core/database.py`, auth in `auth/services.py`
 - **Where stored:** `users.role = 'teacher'` in SQLite; course membership in `course_teachers` junction table
 - **Where enforced in backend:** `courses/access.py` → `require_teacher_access()` for enrollment/unenrollment. `require_admin_or_teacher_in_course()` for assistant create/update/delete, document upload/delete. Teachers **cannot** create courses (admin-only).
-- **Where reflected in frontend:** Role displayed in welcome message. No actions shown/hidden by role.
-- **Issues/gaps:** Teacher role works for course-scoped operations. Course creation correctly restricted to admin.
+- **Where reflected in frontend:** Welcome shows "(teacher)" when applicable; zero courses → contact an **administrator**. **Left dock:** **Workspace** only (no **Admin**). **`WorkspacePanel`** lists **accessible** courses (`get_accessible_courses`). After **select_course**, only **Chat: {name}** actions — **no** in-chat management menu; copy points to **Workspace** for setup. Creating an assistant / uploading files / enroll / rosters happens in the sidebar element, not in chat threads (except **`AskFileMessage`** file prompt for uploads).
+- **Issues/gaps:** Course creation remains admin-only. No remove-teacher-from-course UI. Chainlit version / layout changes can affect dock visibility — rely on Shadow DOM role detection + hard refresh if `custom_js` is cached.
 
 ### Student
 
@@ -59,8 +60,8 @@
 - **Where defined:** Schema CHECK constraint (`'student'`), seed data in `core/database.py`, auth in `auth/services.py`
 - **Where stored:** `users.role = 'student'` in SQLite; course enrollment in `course_students` junction table
 - **Where enforced in backend:** `courses/access.py` → `require_course_access()` for read/chat. Students blocked from teacher-only actions (assistant/document) and admin-only actions (course creation, user management).
-- **Where reflected in frontend:** Role displayed in welcome message. Same UI flow as teachers.
-- **Issues/gaps:** Student restrictions enforced at service layer. No explicit "student cannot do X" guard, but `require_admin_or_teacher_in_course` and `require_admin` block students from privileged actions.
+- **Where reflected in frontend:** Streamlined welcome (display name only, no role label). With **no** enrollments: "You are not enrolled in any courses yet. Contact your teacher to get enrolled." On course selection: no **Manage Course**; **one** assistant → chat starts automatically; **several** → action buttons labeled by assistant **name**; **zero** assistants → "This course has no assistants configured yet. Please check back later."
+- **Issues/gaps:** No management UI; **`/workspace`** rejected (same pattern as non-admin `/admin`). Unauthorized `workspace_*` or `admin_panel_*` calls get `AccessDenied` / UI checks as implemented in `app.py`.
 
 ---
 
@@ -95,23 +96,29 @@ There are no HTTP routes. All entry points are Chainlit callbacks:
 | Callback | Protected? |
 |---|---|
 | `auth_callback` (login) | Yes — password check |
-| `on_chat_start` | Role-based — admin sees all courses (or "no courses" + /admin hint); teacher/student see their courses |
-| `admin_list_users` | Yes — `list_users_as_admin` uses `require_admin`; AccessDenied caught (legacy chat fallback) |
-| `admin_create_user` | Yes — `create_user_as_admin` uses `require_admin`; AccessDenied caught (legacy chat fallback) |
-| `admin_list_courses` | Yes — `list_courses_as_admin` uses `require_admin`; AccessDenied caught (legacy chat fallback) |
-| `admin_create_course` | Yes — `create_course_admin` uses `require_admin`; AccessDenied caught (legacy chat fallback) |
-| `admin_assign_teacher*` | Yes — `assign_teacher_as_admin` uses `require_admin`; AccessDenied caught (legacy chat fallback) |
-| `admin_assign_student*` | Yes — `assign_student_as_admin` uses `require_admin`; AccessDenied caught (legacy chat fallback) |
-| `admin_panel_refresh` | Yes — `list_users_as_admin` + `list_courses_as_admin`; AccessDenied caught (sidebar panel) |
-| `admin_panel_create_user` | Yes — `create_user_as_admin`; AccessDenied + ValueError caught (sidebar panel) |
-| `admin_panel_create_course` | Yes — `create_course_admin`; AccessDenied + ValueError caught (sidebar panel) |
-| `admin_panel_assign_teacher` | Yes — `assign_teacher_as_admin`; AccessDenied + ValueError caught (sidebar panel) |
-| `admin_panel_assign_student` | Yes — `assign_student_as_admin`; AccessDenied + ValueError caught (sidebar panel) |
-| `select_course` | Yes — `get_course_assistants` checks membership; AccessDenied caught |
-| `select_assistant` | Yes — `start_course_chat` checks membership; AccessDenied caught |
-| `on_message` | Yes — `/admin` opens admin sidebar panel (admin only); `add_message_to_chat` checks membership; AccessDenied caught |
+| `on_chat_start` | Role-based — admin: `list_courses_as_admin` or no-courses hint (dock + `/admin` / `/workspace`); teacher/student: `get_accessible_courses`; **no courses:** teacher → administrator; student → teacher |
+| `admin_list_users` | Yes — `require_admin` (legacy chat fallback) |
+| `admin_create_user` | Yes — `require_admin` (legacy chat fallback) |
+| `admin_list_courses` | Yes — `require_admin` (legacy chat fallback) |
+| `admin_create_course` | Yes — `require_admin` (legacy chat fallback) |
+| `admin_assign_teacher*` | Yes — `require_admin` (legacy chat fallback) |
+| `admin_assign_student*` | Yes — `require_admin` (legacy chat fallback) |
+| `admin_panel_refresh` | Yes — inside `_refresh_admin_panel`; `AccessDenied` → **silent return** |
+| `admin_panel_create_user` | Yes — `create_user_as_admin` + `_refresh_admin_panel` |
+| `admin_panel_create_course` | Yes — `create_course_admin` + `_refresh_admin_panel` |
+| `admin_panel_assign_teacher` | Yes — `assign_teacher_as_admin` + `_refresh_admin_panel` |
+| `admin_panel_assign_student` | Yes — `assign_student_as_admin` + `_refresh_admin_panel` |
+| `workspace_panel_refresh` | Yes — `_require_workspace_role` + `_refresh_workspace_panel`; rebuilds course list + snapshot |
+| `workspace_create_assistant` | Yes — `create_course_assistant`; `_refresh_workspace_panel` on result |
+| `workspace_upload_document` | Yes — `upload_course_document` after `AskFileMessage`; refresh panel |
+| `workspace_delete_document` | Yes — `delete_course_document` |
+| `workspace_enroll_student` | Yes — teacher: `enroll_student_in_course`; admin: `assign_student_as_admin` |
+| `workspace_unenroll_student` | Yes — teacher: `unenroll_student_from_course`; admin: **`unenroll_student_as_admin`** |
+| `select_course` | Yes — `get_course_assistants`; staff: **chat-only** actions + copy → Workspace; student: assistants / auto-start only |
+| `select_assistant` | Yes — `start_course_chat`; AccessDenied caught |
+| `on_message` | Yes — **`/admin`** (admin), **`/workspace`** (teacher+admin); else normal chat requires course + assistant; AccessDenied caught |
 
-`AccessDenied` is caught in `app.py` and returns a clean "This action is not permitted." message.
+`AccessDenied` is usually surfaced as "This action is not permitted." **Exceptions:** `_refresh_admin_panel` and `_refresh_workspace_panel` may swallow `AccessDenied` without UI feedback on refresh paths. **Workspace** callbacks use **`_require_workspace_role`** (teacher or admin) before services; students cannot invoke them through the shipped UI.
 
 ### Course-scope enforcement status
 
@@ -135,6 +142,10 @@ Enforced at the **service layer** in `ai/services.py` and `courses/services.py`:
 | Upload document | `require_admin_or_teacher_in_course` |
 | List documents | `require_course_access` |
 | Delete document | `require_admin_or_teacher_in_course` |
+| Enroll student in course | `require_teacher_access` (teacher in course) **or** admin assigns via `assign_student_as_admin` (Workspace enroll for admin) |
+| Unenroll student from course | `require_teacher_access` **or** admin via **`unenroll_student_as_admin`** |
+| List enrolled students | `require_admin_or_teacher_in_course` |
+| Find student by username | No caller `user_id` guard; returns a row **only if** `role == student` (**Workspace** enroll by username) |
 
 ### Authorization rules (enforced)
 
@@ -148,7 +159,8 @@ Enforced at the **service layer** in `ai/services.py` and `courses/services.py`:
 | List users | Admin only |
 | Create/update/delete assistant | Admin or teacher in course |
 | Upload/delete document | Admin or teacher in course |
-| Enroll/unenroll student | Teacher in course |
+| Enroll/unenroll student (teacher path) | Teacher in course (`enroll_student_in_course` / `unenroll_student_from_course`) |
+| Enroll/unenroll student (admin path in Workspace) | `assign_student_as_admin` / `unenroll_student_as_admin` |
 | Access course (assistants, chat, messages) | Admin (any course) or teacher/student in course |
 
 ### Main risks (remaining)
@@ -162,11 +174,17 @@ Enforced at the **service layer** in `ai/services.py` and `courses/services.py`:
 
 ### Role-aware UI status
 
-**Implemented.** All roles see the same course-select → assistant-select → chat flow on login. For admin, a custom "Admin" button is injected into the top-right header area (next to Readme, theme toggle, avatar) via `public/admin-ui.js`. The button is only visible when `data-ollix-role="admin"` is detected in the DOM (set by a hidden `<span>` in the backend-rendered welcome message). Non-admin users do not see the button. Non-admin who type `/admin` see "Unknown command."; non-admin who somehow trigger admin callbacks receive "This action is not permitted." via backend `AccessDenied`. Main chat stays clean; no persistent admin menu.
+**Implemented.** Distinct experiences:
 
-### Current admin UI — Side Panel
+- **Admin:** Course selection; **left dock** → **Workspace** (all courses) + **Admin** (users / courses / assignments). In-chat course view: **Chat: {name}** only — management is in **Workspace**.
+- **Teacher:** **Workspace** in dock only; accessible courses in panel; chat flow same as admin (no in-chat management).
+- **Student:** No dock; no `/workspace`. Course → assistant(s) → chat as before.
 
-**Implemented.** Primary entry point: the "Admin" button (gear icon) in the top-right header. Clicking it sends `/admin` to the chat. Fallback: typing `/admin` manually. Either way, a dedicated **Admin Panel** opens in Chainlit's sidebar.
+`public/admin-ui.js` builds **`#ollix-app-dock`** when `getRole()` resolves to `admin` or `teacher` (`queryShadowDeep` + `sessionStorage`). Students remove the dock. **`/admin`** / **`/workspace`** from non-authorized roles → "Unknown command." On the **login page** (detected via URL path containing `/login` or presence of `input[type="password"]`), `cleanupForLoginPage()` runs a comprehensive cleanup: removes the dock element, removes the custom course/assistant `<select>` wrapper (`#ollix-student-course-wrap`) including shadow DOM copies, removes any elements with `data-ollix-student-header` / `data-ollix-header-assistant` / `data-ollix-dock` attributes, hides Chainlit's own header comboboxes (profile selectors that would otherwise re-appear when the `ollix-hide-chainlit-profile` class was stripped), and wipes all `sessionStorage` keys. This cleanup runs from **three** paths: the `isLoginPage()` check in `getRole()`, the debounced `scheduleInject()` callback (triggered by MutationObserver), and the 5s `setInterval` poll. `cleanupStudentHeaderUi()` was also patched to NOT un-hide Chainlit's profile combobox when on the login page — only restores it during normal authenticated navigation.
+
+### Admin UI — Side Panel
+
+**Implemented.** **Admin** in the dock (or `/admin`) calls `_open_admin_panel` — **no** companion chat line on open. Same `ElementSidebar` + `AdminPanel.jsx` architecture as before.
 
 **Side panel architecture:**
 
@@ -213,32 +231,49 @@ When a backend callback completes (e.g. user created), it calls `_refresh_admin_
 
 ### Legacy chat-based admin actions (fallback)
 
-The original chat-based admin actions (`admin_list_users`, `admin_create_user`, `admin_list_courses`, `admin_create_course`, `admin_assign_teacher*`, `admin_assign_student*`) remain in `app.py` as `@cl.action_callback` handlers. These use `AskUserMessage` flows in the chat. They are not the primary UX but serve as fallback if the sidebar panel fails.
+Legacy `admin_list_*` / `admin_create_*` / `admin_assign_*` chat flows remain; primary UX is **`AdminPanel`**.
 
-### Current teacher UI
-Does not exist as a distinct experience. Teachers see the same course-select → assistant-select → chat flow as students. Assistant creation and document upload are not yet wired to UI.
+### Workspace UI — Side Panel (teachers + admins)
 
-### Current student UI
-Same flow as teacher. The student cannot trigger assistant creation or document upload because **those service functions aren't wired to any UI action** — they only exist as importable Python functions.
+**Implemented.** **`WorkspacePanel.jsx`** props include `role`, `courses`, `selectedCourseId`, `students`, `documents`, `assistants`, `message`, `messageType`, `_updateId`. **Admin** course list = `list_courses_as_admin`; **teacher** = `get_accessible_courses`. Actions map to **`workspace_*`** callbacks; RBAC unchanged at the service layer. **File upload** still uses **`cl.AskFileMessage`** in the chat thread, then refreshes the panel. **`teacher_*` chat management callbacks have been removed** — there is no `teacher_manage_course` / inline manage actions in chat.
+
+### Student UI — Streamlined
+
+**Implemented.** Student experience is now distinct from teacher:
+
+- Welcome message shows display name only (no role label)
+- Course selection goes straight to assistant selection / chat (no management buttons)
+- If course has no assistants: "This course has no assistants configured yet. Please check back later."
+- If not enrolled in any courses: full sentence starting with "You are not enrolled in any courses yet…"
+- No management actions (create assistant, upload document, enroll student, etc.) are visible or accessible from the UI
+- If a student somehow triggers a teacher callback directly, the UI-level role check returns "This action is not permitted." before the service layer is even reached
 
 ### Custom JS/CSS enhancement
 
-- `public/admin-ui.js` loaded via `.chainlit/config.toml` (`custom_js = "/public/admin-ui.js"`)
-- `public/admin-ui.css` loaded via `.chainlit/config.toml` (`custom_css = "/public/admin-ui.css"`)
-- `unsafe_allow_html = true` enabled so the hidden `<span data-ollix-role="...">` renders in the DOM
-- JS detects admin role via the `data-ollix-role` attribute + `sessionStorage` cache
-- JS finds the Chainlit header (`div[class*="h-[60px]"]`), locates the right-side container (`div[class*="gap-1"]`), and injects the button
-- On click: sets `#chat-input` value to `/admin` via native setter, dispatches `input` event, then clicks `#chat-submit` after 200ms delay (for React state sync)
-- MutationObserver + periodic polling ensure the button reappears after React re-renders
-- If JS fails or role marker is absent, the button simply doesn't appear; `/admin` fallback works
+- `custom_js` / `custom_css` in `.chainlit/config.toml` load `public/admin-ui.js` and `public/admin-ui.css`
+- **`unsafe_allow_html = true`** — backend can emit `<span data-ollix-role="…">` in welcome content
+- **Shadow DOM** — `queryShadowDeep()` searches open shadow roots so the role marker is found after Chainlit renders messages
+- **Fixed dock** — `#ollix-app-dock` at high `z-index`; **`body.ollix-dock-padding`** reserves horizontal space
+- **Commands** — dock buttons set composer value and trigger `#chat-submit` (~200ms delay); optional **slash-line hiding** heuristic for `/workspace` / `/admin`
+- **Debounce** (~320ms) + **5s interval** re-runs injection while the app is open
+- **Login page cleanup** — `isLoginPage()` checks `window.location.pathname` for `/login` or the presence of `input[type="password"]`. When detected, `cleanupForLoginPage()` executes a comprehensive teardown:
+  1. `clearCachedSession()` removes all six `ollix_*` keys from `sessionStorage` (`ollix_user_role`, `ollix_student_courses_json`, `ollix_current_course_id`, `ollix_current_course_title`, `ollix_current_assistant_id`, `ollix_current_assistant_name`)
+  2. Removes `#ollix-app-dock` element and `body.ollix-dock-padding` class
+  3. Removes `#ollix-student-course-wrap` from both the document and shadow DOM (handles Chainlit's React shadow root)
+  4. Removes any elements with `data-ollix-student-header`, `data-ollix-header-assistant`, or `data-ollix-dock` attributes (catch-all for injected elements)
+  5. Finds all `button[role="combobox"]` in the header band (top 165px) via shadow-deep search and force-hides them (`display:none`) — this prevents Chainlit's own profile/class combobox from re-appearing after logout
+  6. `cleanupStudentHeaderUi()` patched: only un-hides `ollix-hide-chainlit-profile` elements when **not** on the login page — avoids restoring Chainlit's profile combobox during logout
+  - **Execution paths:** debounced `scheduleInject()` callback (MutationObserver-driven), 5s `setInterval` poll, and `getRole()` early return
+  - **Root cause of previous leak:** (a) `setInterval` only ran `injectOllixDock()` and never cleaned course selectors; (b) `cleanupStudentHeaderUi()` un-hid Chainlit's combobox on login page; (c) no centralized cleanup function existed
 
-### Unsafe/missing pieces
+### Remaining UI gaps
 
-- Admin side panel: implemented via `cl.CustomElement` + `cl.ElementSidebar`; AdminPanel.jsx renders in sidebar with Users, Courses, Assignments tabs; all CRUD actions wired via `callAction`
-- Header button: "Admin" button in header triggers `/admin` which opens the sidebar panel
-- Fallback: `/admin` typed manually still works; legacy chat-based callbacks remain
-- Teacher/student UI: assistant creation, document upload, enrollment management not yet wired
-- Backend RBAC enforced — unauthorized admin callback attempts return clean forbidden message
+- **Admin panel** — complete (`AdminPanel` + `ElementSidebar`)
+- **Workspace** — complete (`WorkspacePanel` + `workspace_*` callbacks)
+- **Student** — chat-only; no dock
+- **Remove teacher from course** — still no service/UI (`remove_teacher` in models only)
+- **Login page leak** — **fixed (comprehensive):** `cleanupForLoginPage()` in `admin-ui.js` removes dock, course/assistant selectors, Chainlit profile comboboxes, and all `sessionStorage` keys. Runs from debounced observer, 5s interval, and `getRole()`. Covers all three original leak vectors (interval gap, combobox un-hide, scattered guards).
+- **Brittleness** — dock visibility depends on role detection and `custom_js` load/cache; Chainlit DOM updates may require adjusting selectors. Cache-busting `?v=2` query strings added to `custom_css`/`custom_js` in `config.toml`; bump the version number on future deploys
 
 ---
 
@@ -292,16 +327,17 @@ A demo course "Introduction to AI" is seeded with `teacher1` as teacher and `stu
 | File | What it does |
 |---|---|
 | `core/database.py` | Schema (admin in role CHECK), migration for existing DBs, seed data with admin |
-| `core/config.py` | `DEMO_ADMIN_PASSWORD`, `DEMO_TEACHER_PASSWORD`, `DEMO_STUDENT_PASSWORD` |
+| `core/config.py` | `DATABASE_PATH`, `DEMO_ADMIN_PASSWORD`, `DEMO_TEACHER_PASSWORD`, `DEMO_STUDENT_PASSWORD` |
 | `courses/access.py` | RBAC guards: `require_admin`, `require_role`, `require_admin_or_teacher_in_course`, course access (admin bypass) |
-| `courses/services.py` | `create_course_admin`, `list_courses_as_admin`, `assign_teacher_as_admin`, `assign_student_as_admin`, enrollment (teacher-only) |
+| `courses/services.py` | `create_course_admin`, `list_courses_as_admin`, `assign_teacher_as_admin`, `assign_student_as_admin`, `enroll_student_in_course`, `unenroll_student_from_course`, **`unenroll_student_as_admin`**, `get_course_enrolled_students`, `find_student_by_username` |
 | `auth/services.py` | `authenticate`, `create_user_as_admin`, `list_users_as_admin`, `VALID_ROLES`, validation |
 | `ai/services.py` | Assistant/document/chat services with `require_admin_or_teacher_in_course` |
-| `app.py` | Chainlit handlers: `_open_admin_panel` / `_refresh_admin_panel`, panel action callbacks (`admin_panel_*`), legacy chat callbacks (`admin_list_*` etc.), `_role_marker()`, `/admin` handler, chat flow, AccessDenied handling |
-| `public/elements/AdminPanel.jsx` | Custom React element: tabbed admin panel (Users, Courses, Assignments); uses shadcn components + `callAction` for backend interaction |
-| `public/admin-ui.js` | Custom JS: header button injection, role detection, `/admin` trigger via `#chat-input` + `#chat-submit` |
-| `public/admin-ui.css` | Admin button styles |
-| `.chainlit/config.toml` | `custom_js`, `custom_css`, `unsafe_allow_html` |
+| `app.py` | `_open_admin_panel`, `_open_workspace_panel`, `_refresh_*`, `admin_panel_*`, `workspace_*`, legacy `admin_*` chat, `on_chat_start`, `select_course` / `select_assistant`, `/admin`, `/workspace`, `_role_marker()`, placeholder chat; `_admin_menu_actions()` unused |
+| `public/elements/AdminPanel.jsx` | Admin sidebar UI; `admin_panel_*` |
+| `public/elements/WorkspacePanel.jsx` | Workspace sidebar UI; `workspace_*` |
+| `public/admin-ui.js` | Fixed dock, shadow-aware role, `/workspace` + `/admin` via composer, **`cleanupForLoginPage()`** comprehensive login cleanup |
+| `public/admin-ui.css` | Dock + `body.ollix-dock-padding` |
+| `.chainlit/config.toml` | `custom_js`, `custom_css` (with `?v=2` cache-bust), `unsafe_allow_html` |
 | `verify_setup.py` | RBAC verification (course creation, user mgmt, assistants, documents) |
 
 ---
@@ -312,8 +348,10 @@ A demo course "Introduction to AI" is seeded with `teacher1` as teacher and `stu
 |---|---|---|
 | **P1** | Raw model bypass | Callers must use `create_user_as_admin`/`list_users_as_admin`, not `auth.models` directly |
 | **P2** | `password_hash` always empty | Demo works; real hashing needed for production |
-| **P2** | Teacher/student UI cleanup | Assistant creation, document upload, enrollment management not yet wired to UI |
-| **P3** | `ollix/` directory empty | Dead weight; can be removed |
+| **P2** | Remove teacher from course | `remove_teacher` exists in `courses/models.py` but no service wrapper or UI callback; admin can assign but not unassign teachers |
+| **P3** | Dead code | `_admin_menu_actions()` in `app.py` is unused; remove or wire up if chat shortcuts are desired |
 | **P3** | Legacy chat admin callbacks | Old chat-based `admin_list_users`, `admin_create_user`, etc. remain as fallback; could be removed once side panel is confirmed stable |
+| **P3** | LLM integration | Chat flow uses Phase 1 placeholder; connect an LLM in Phase 2 |
+| **P3** | Dock / role UX | Relies on HTML role marker + Shadow DOM walk + `sessionStorage`; `cleanupForLoginPage()` nukes all injected elements + session on logout; `?v=2` cache-bust on `custom_js`/`custom_css` in `config.toml` (bump on future deploys) |
 
-**Phase 1 RBAC backend hardening is complete.** **Admin UI is complete:** header "Admin" button → `/admin` → `cl.ElementSidebar` opens `AdminPanel.jsx` in the sidebar. Legacy chat-based admin actions remain as fallback. Remaining work: teacher/student UI (assistant/document management), production auth (password hashing).
+**Phase 1 RBAC** — stable. **Admin + Workspace** — both use **`cl.ElementSidebar`** custom elements; **chat** is for threads only (and file-upload prompts). **Teachers** use **Workspace** for course ops; **students** remain chat-only. Legacy chat admin actions remain as fallback. **Login page sidebar leak** — fixed via `isLoginPage()` + `clearCachedSession()`. **Remaining:** remove-teacher service/UI, production password hashing, remove `_admin_menu_actions` or wire it, LLM, any Chainlit-specific dock tweaks.

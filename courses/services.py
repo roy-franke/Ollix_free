@@ -3,6 +3,7 @@ from courses.models import (
     create_course,
     assign_teacher,
     assign_student,
+    assign_students_by_group,
     remove_student,
     get_courses_for_user,
     get_course,
@@ -24,6 +25,29 @@ def create_course_admin(
     if initial_teacher_id:
         assign_teacher(course["id"], initial_teacher_id)
     return course
+
+
+def enroll_student_group_in_course(course_id: str, group_label: str, teacher_id: str) -> tuple[int, int, int]:
+    """Enroll all students whose student_group matches. Returns (matched, newly_enrolled, already_in_course)."""
+    require_teacher_access(teacher_id, course_id)
+    matched, new_c, already_c = assign_students_by_group(course_id, group_label)
+    if matched == 0:
+        raise ValueError(
+            f'No students with group "{group_label}". '
+            "Admins set **Student group** when creating accounts (Admin panel, Users)."
+        )
+    return matched, new_c, already_c
+
+
+def assign_student_group_as_admin(course_id: str, group_label: str, admin_id: str) -> tuple[int, int, int]:
+    require_admin(admin_id)
+    matched, new_c, already_c = assign_students_by_group(course_id, group_label)
+    if matched == 0:
+        raise ValueError(
+            f'No students with group "{group_label}". '
+            "Set **Student group** on student users, or edit users.student_group in the database."
+        )
+    return matched, new_c, already_c
 
 
 def enroll_student_in_course(course_id: str, student_id: str, teacher_id: str) -> bool:
@@ -67,6 +91,12 @@ def assign_student_as_admin(course_id: str, student_id: str, admin_id: str) -> b
     if user is None or user["role"] != "student":
         raise ValueError("Target user is not a student")
     return assign_student(course_id, student_id)
+
+
+def unenroll_student_as_admin(course_id: str, student_id: str, admin_id: str) -> bool:
+    """Remove a student from a course. Admin only."""
+    require_admin(admin_id)
+    return remove_student(course_id, student_id)
 
 
 def get_course_detail(course_id: str, user_id: str) -> dict | None:

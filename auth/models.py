@@ -2,12 +2,19 @@ from uuid import uuid4
 from core.database import get_db, dict_from_row
 
 
-def create_user(username: str, role: str, display_name: str = "", password_hash: str = "") -> dict:
+def create_user(
+    username: str,
+    role: str,
+    display_name: str = "",
+    password_hash: str = "",
+    student_group: str = "",
+) -> dict:
     user_id = str(uuid4())
+    sg = (student_group or "").strip() if role == "student" else ""
     with get_db() as conn:
         conn.execute(
-            "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-            (user_id, username, role, display_name or username, password_hash),
+            "INSERT INTO users (id, username, role, display_name, password_hash, student_group) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, username, role, display_name or username, password_hash, sg),
         )
     return get_user(user_id)
 

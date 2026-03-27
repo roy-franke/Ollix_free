@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL CHECK(role IN ('admin', 'teacher', 'student')),
     display_name TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL DEFAULT '',
+    student_group TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -131,14 +132,25 @@ def _migrate_users_role_constraint(conn):
                 role TEXT NOT NULL CHECK(role IN ('admin', 'teacher', 'student')),
                 display_name TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL DEFAULT '',
+                student_group TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             )
         """)
-        conn.execute("INSERT INTO users_new SELECT * FROM users")
+        conn.execute(
+            "INSERT INTO users_new (id, username, role, display_name, password_hash, student_group, created_at) "
+            "SELECT id, username, role, display_name, password_hash, '', created_at FROM users"
+        )
         conn.execute("DROP TABLE users")
         conn.execute("ALTER TABLE users_new RENAME TO users")
     finally:
         conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _ensure_user_student_group_column(conn) -> None:
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "student_group" in cols:
+        return
+    conn.execute("ALTER TABLE users ADD COLUMN student_group TEXT NOT NULL DEFAULT ''")
 
 
 def _needs_role_migration(conn) -> bool:
@@ -156,6 +168,7 @@ def init_db():
         conn.executescript(SCHEMA_SQL)
         if _needs_role_migration(conn):
             _migrate_users_role_constraint(conn)
+        _ensure_user_student_group_column(conn)
 
 
 def seed_demo_data():
@@ -174,16 +187,16 @@ def seed_demo_data():
             assistant_id = str(uuid4())
 
             conn.execute(
-                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-                (admin_id, "admin1", "admin", "Demo Admin", ""),
+                "INSERT INTO users (id, username, role, display_name, password_hash, student_group) VALUES (?, ?, ?, ?, ?, ?)",
+                (admin_id, "admin1", "admin", "Demo Admin", "", ""),
             )
             conn.execute(
-                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-                (teacher_id, "teacher1", "teacher", "Demo Teacher", ""),
+                "INSERT INTO users (id, username, role, display_name, password_hash, student_group) VALUES (?, ?, ?, ?, ?, ?)",
+                (teacher_id, "teacher1", "teacher", "Demo Teacher", "", ""),
             )
             conn.execute(
-                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-                (student_id, "student1", "student", "Demo Student", ""),
+                "INSERT INTO users (id, username, role, display_name, password_hash, student_group) VALUES (?, ?, ?, ?, ?, ?)",
+                (student_id, "student1", "student", "Demo Student", "", "Biology"),
             )
 
             conn.execute(
@@ -206,6 +219,6 @@ def seed_demo_data():
         elif not admin_exists:
             admin_id = str(uuid4())
             conn.execute(
-                "INSERT INTO users (id, username, role, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
-                (admin_id, "admin1", "admin", "Demo Admin", ""),
+                "INSERT INTO users (id, username, role, display_name, password_hash, student_group) VALUES (?, ?, ?, ?, ?, ?)",
+                (admin_id, "admin1", "admin", "Demo Admin", "", ""),
             )

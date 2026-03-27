@@ -88,12 +88,44 @@ def get_course_teachers(course_id: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def assign_student(course_id: str, user_id: str) -> bool:
+    """Insert enrollment row. Returns True if a new row was created, False if already enrolled."""
     with get_db() as conn:
-        conn.execute(
+        cur = conn.execute(
             "INSERT OR IGNORE INTO course_students (course_id, user_id) VALUES (?, ?)",
             (course_id, user_id),
         )
-    return True
+    return cur.rowcount > 0
+
+
+def list_students_in_group(group_label: str) -> list[dict]:
+    """All student-role users whose student_group matches (case-insensitive, trimmed)."""
+    raw = (group_label or "").strip()
+    if not raw:
+        return []
+    key = raw.lower()
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT * FROM users WHERE role = 'student'
+               AND lower(trim(COALESCE(student_group, ''))) = ?
+               ORDER BY username""",
+            (key,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def assign_students_by_group(course_id: str, group_label: str) -> tuple[int, int, int]:
+    """Bulk-enroll every student in the group. Returns (matched_count, newly_enrolled, already_enrolled)."""
+    members = list_students_in_group(group_label)
+    if not members:
+        return 0, 0, 0
+    new_c = 0
+    already_c = 0
+    for m in members:
+        if assign_student(course_id, m["id"]):
+            new_c += 1
+        else:
+            already_c += 1
+    return len(members), new_c, already_c
 
 
 def remove_student(course_id: str, user_id: str) -> bool:
