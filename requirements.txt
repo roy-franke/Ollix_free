@@ -1,2 +1,5 @@
 chainlit
 python-dotenv
+pypdf
+python-docx
+pytest

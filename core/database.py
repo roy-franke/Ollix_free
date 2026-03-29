@@ -97,6 +97,23 @@ CREATE INDEX IF NOT EXISTS idx_chats_user ON chats(user_id);
 CREATE INDEX IF NOT EXISTS idx_chats_assistant ON chats(assistant_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id);
 CREATE INDEX IF NOT EXISTS idx_documents_course ON documents(course_id);
+
+CREATE TABLE IF NOT EXISTS document_chunks (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL,
+    course_id TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    embedding_json TEXT NOT NULL,
+    embedding_model TEXT NOT NULL DEFAULT '',
+    metadata_json TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_chunks_course ON document_chunks(course_id);
+CREATE INDEX IF NOT EXISTS idx_document_chunks_document ON document_chunks(document_id);
 """
 
 
@@ -163,12 +180,41 @@ def _needs_role_migration(conn) -> bool:
     return "'admin'" not in sql
 
 
+def _ensure_document_chunks_table(conn: sqlite3.Connection) -> None:
+    """Idempotent: create document_chunks for existing databases that predate RAG."""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_chunks'",
+    ).fetchone()
+    if row is not None:
+        return
+    conn.executescript(
+        """
+        CREATE TABLE document_chunks (
+            id TEXT PRIMARY KEY,
+            document_id TEXT NOT NULL,
+            course_id TEXT NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            embedding_json TEXT NOT NULL,
+            embedding_model TEXT NOT NULL DEFAULT '',
+            metadata_json TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
+            FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_document_chunks_course ON document_chunks(course_id);
+        CREATE INDEX IF NOT EXISTS idx_document_chunks_document ON document_chunks(document_id);
+        """
+    )
+
+
 def init_db():
     with get_db() as conn:
         conn.executescript(SCHEMA_SQL)
         if _needs_role_migration(conn):
             _migrate_users_role_constraint(conn)
         _ensure_user_student_group_column(conn)
+        _ensure_document_chunks_table(conn)
 
 
 def seed_demo_data():

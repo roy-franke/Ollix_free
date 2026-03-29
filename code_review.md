@@ -33,7 +33,6 @@
 | `.files/` | Chainlit element file storage — required by `cl.ElementSidebar.set_elements()` to persist element content for frontend retrieval; created at startup via `os.makedirs(".files", exist_ok=True)` |
 
 ---
-
 ## 2. User Roles Found
 
 ### Admin
@@ -354,4 +353,4 @@ A demo course "Introduction to AI" is seeded with `teacher1` as teacher and `stu
 | **P3** | LLM integration | Chat flow uses Phase 1 placeholder; connect an LLM in Phase 2 |
 | **P3** | Dock / role UX | Relies on HTML role marker + Shadow DOM walk + `sessionStorage`; `cleanupForLoginPage()` nukes all injected elements + session on logout; `?v=2` cache-bust on `custom_js`/`custom_css` in `config.toml` (bump on future deploys) |
 
-**Phase 1 RBAC** — stable. **Admin + Workspace** — both use **`cl.ElementSidebar`** custom elements; **chat** is for threads only (and file-upload prompts). **Teachers** use **Workspace** for course ops; **students** remain chat-only. Legacy chat admin actions remain as fallback. **Login page sidebar leak** — fixed via `isLoginPage()` + `clearCachedSession()`. **Remaining:** remove-teacher service/UI, production password hashing, remove `_admin_menu_actions` or wire it, LLM, any Chainlit-specific dock tweaks.
+**Phase 1 RBAC** — stable. **Admin + Workspace** — both use **`cl.ElementSidebar`** custom elements; **chat** is for threads only (and file-upload prompts). **Teachers** use **Workspace** for course ops; **students** remain chat-only. Legacy chat admin actions remain as fallback. **Login page leak** — fixed comprehensively: `cleanupForLoginPage()` removes dock, course/assistant selectors, Chainlit profile comboboxes, and all `sessionStorage` keys; runs from debounced observer, 5s interval, and `getRole()`. `?v=2` cache-bust added to static asset references. **Remaining:** remove-teacher service/UI, production password hashing, remove `_admin_menu_actions` or wire it, LLM, any Chainlit-specific dock tweaks.

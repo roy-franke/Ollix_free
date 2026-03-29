@@ -1,4 +1,6 @@
+import json
 from uuid import uuid4
+
 from core.database import get_db, dict_from_row
 
 
@@ -179,3 +181,71 @@ def delete_document(document_id: str) -> bool:
     with get_db() as conn:
         cur = conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
     return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Document chunks (RAG, course-scoped)
+# ---------------------------------------------------------------------------
+
+
+def insert_document_chunks(
+    document_id: str,
+    course_id: str,
+    chunks: list[str],
+    embeddings: list[list[float]],
+    embedding_model: str,
+) -> int:
+    if len(chunks) != len(embeddings):
+        raise ValueError("chunks and embeddings length mismatch")
+    if not chunks:
+        return 0
+    with get_db() as conn:
+        for idx, (text, emb) in enumerate(zip(chunks, embeddings)):
+            cid = str(uuid4())
+            conn.execute(
+                """INSERT INTO document_chunks
+                   (id, document_id, course_id, chunk_index, content, embedding_json, embedding_model, metadata_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    cid,
+                    document_id,
+                    course_id,
+                    idx,
+                    text,
+                    json.dumps(emb),
+                    embedding_model,
+                    "{}",
+                ),
+            )
+    return len(chunks)
+
+
+def delete_chunks_for_document(document_id: str) -> int:
+    """Explicit delete; SQLite CASCADE also removes chunks when the document row is deleted."""
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
+    return cur.rowcount
+
+
+def list_chunk_rows_for_course(course_id: str) -> list[dict]:
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT dc.id, dc.document_id, dc.course_id, dc.chunk_index, dc.content,
+                      dc.embedding_json, dc.embedding_model, dc.metadata_json,
+                      d.filename AS filename
+               FROM document_chunks dc
+               INNER JOIN documents d ON d.id = dc.document_id
+               WHERE dc.course_id = ?
+               ORDER BY dc.document_id, dc.chunk_index""",
+            (course_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_chunks_for_document(document_id: str) -> int:
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM document_chunks WHERE document_id = ?",
+            (document_id,),
+        ).fetchone()
+    return int(row[0]) if row else 0

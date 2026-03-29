@@ -1,10 +1,24 @@
-from courses.access import require_course_access, require_teacher_access, require_admin_or_teacher_in_course
+from __future__ import annotations
+
+import os
+
+from core import config
+from courses.access import AccessDenied, require_course_access, require_admin_or_teacher_in_course
+from courses.models import get_course
 from ai import models as ai_models
+from ai.ollama_client import chat_with_ollama, embed_texts
+from ai.prompting import (
+    build_system_prompt,
+    injection_fallback_message,
+    sanitize_user_message,
+)
+from ai.retrieval import chunk_text, extract_text_from_file, retrieve_relevant_chunks
 
 
 # ---------------------------------------------------------------------------
 # Assistants (course-scoped, teacher-managed, admin override)
 # ---------------------------------------------------------------------------
+
 
 def create_course_assistant(
     course_id: str,
@@ -42,6 +56,7 @@ def delete_course_assistant(assistant_id: str, user_id: str) -> bool:
 # Chats (course-scoped, member-accessible)
 # ---------------------------------------------------------------------------
 
+
 def start_course_chat(
     course_id: str,
     user_id: str,
@@ -71,9 +86,85 @@ def add_message_to_chat(chat_id: str, user_id: str, role: str, content: str) -> 
     return ai_models.create_message(chat_id, role, content)
 
 
+def _resolve_chat_model(assistant_model: str | None) -> str:
+    m = (assistant_model or "").strip()
+    if not m or "gpt" in m.lower():
+        return config.OLLAMA_CHAT_MODEL
+    return m
+
+
+def _format_retrieved_context(scored: list[tuple[str, float, dict]]) -> str:
+    lines: list[str] = []
+    for i, (content, score, meta) in enumerate(scored, start=1):
+        fname = meta.get("filename") or "document"
+        lines.append(f"[{i}] (from {fname}, relevance≈{score:.3f})\n{content}")
+    return "\n\n".join(lines)
+
+
+def generate_chat_response(chat_id: str, user_id: str, user_message: str) -> str:
+    """
+    Verify access, append messages, run local RAG + Ollama. Returns assistant reply text.
+    Raises AccessDenied from course layer, ValueError for state errors, and propagates Ollama client errors.
+    """
+    chat = ai_models.get_chat(chat_id)
+    if chat is None:
+        raise ValueError("Chat not found")
+    require_course_access(user_id, chat["course_id"])
+    if chat["user_id"] != user_id:
+        raise AccessDenied("You can only send messages in your own chat.")
+    if not chat.get("assistant_id"):
+        raise ValueError("Pick an assistant from the header before sending messages.")
+
+    assistant = ai_models.get_assistant(chat["assistant_id"])
+    if assistant is None or assistant["course_id"] != chat["course_id"]:
+        raise ValueError("Assistant is not valid for this course.")
+
+    course = get_course(chat["course_id"])
+    course_title = (course or {}).get("title") or ""
+
+    _, is_injection = sanitize_user_message(user_message)
+    if is_injection:
+        ai_models.create_message(chat_id, "user", user_message.strip())
+        fallback = injection_fallback_message()
+        ai_models.create_message(chat_id, "assistant", fallback)
+        return fallback
+
+    ai_models.create_message(chat_id, "user", user_message.strip())
+
+    q_vecs = embed_texts([user_message.strip()])
+    query_embedding = q_vecs[0]
+    top_raw = retrieve_relevant_chunks(chat["course_id"], query_embedding)
+    # Only include chunks with meaningful similarity to avoid polluting context with irrelevant text
+    top = [item for item in top_raw if item[1] >= 0.30]
+    context_block = _format_retrieved_context(top) if top else ""
+
+    system_prompt = build_system_prompt(
+        assistant["name"],
+        assistant.get("instructions") or "",
+        course_title,
+        context_block or None,
+    )
+
+    history = ai_models.list_messages(chat_id)
+    cap = config.CHAT_HISTORY_MESSAGE_LIMIT
+    tail = history[-cap:] if cap > 0 else history
+
+    api_messages: list[dict] = [{"role": "system", "content": system_prompt}]
+    for m in tail:
+        role = m["role"]
+        if role in ("user", "assistant"):
+            api_messages.append({"role": role, "content": m["content"]})
+
+    model_name = _resolve_chat_model(assistant.get("model"))
+    reply = chat_with_ollama(api_messages, model=model_name)
+    ai_models.create_message(chat_id, "assistant", reply)
+    return reply
+
+
 # ---------------------------------------------------------------------------
 # Documents (course-scoped, teacher-uploaded, member-readable)
 # ---------------------------------------------------------------------------
+
 
 def upload_course_document(
     course_id: str,
@@ -83,7 +174,50 @@ def upload_course_document(
     mime_type: str = "",
 ) -> dict:
     require_admin_or_teacher_in_course(user_id, course_id)
-    return ai_models.create_document(course_id, filename, filepath, user_id, mime_type)
+
+    max_bytes = max(1, config.MAX_DOCUMENT_SIZE_MB) * 1024 * 1024
+    size = os.path.getsize(filepath)
+    if size > max_bytes:
+        raise ValueError(
+            f"File is too large ({size / (1024 * 1024):.1f} MB). Maximum allowed is {config.MAX_DOCUMENT_SIZE_MB} MB."
+        )
+
+    try:
+        text = extract_text_from_file(filepath, mime_type, filename)
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"Could not read this file: {e}") from e
+
+    chunks = chunk_text(text)
+    if not chunks:
+        raise ValueError("No text could be extracted for indexing (empty document).")
+
+    embeddings = embed_texts(chunks)
+    doc = ai_models.create_document(course_id, filename, filepath, user_id, mime_type)
+    try:
+        n = ai_models.insert_document_chunks(
+            doc["id"],
+            course_id,
+            chunks,
+            embeddings,
+            config.OLLAMA_EMBED_MODEL,
+        )
+    except Exception:
+        ai_models.delete_document(doc["id"])
+        if os.path.isfile(filepath):
+            try:
+                os.remove(filepath)
+            except OSError:
+                pass
+        raise
+
+    return {
+        "document": doc,
+        "chunks_indexed": n,
+        "embedding_model": config.OLLAMA_EMBED_MODEL,
+        "embedding_status": "ok",
+    }
 
 
 def get_course_documents(course_id: str, user_id: str) -> list[dict]:
@@ -96,4 +230,11 @@ def delete_course_document(document_id: str, user_id: str) -> bool:
     if doc is None:
         return False
     require_admin_or_teacher_in_course(user_id, doc["course_id"])
-    return ai_models.delete_document(document_id)
+    path = doc.get("filepath") or ""
+    ok = ai_models.delete_document(document_id)
+    if ok and path and os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return ok

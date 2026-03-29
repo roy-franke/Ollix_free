@@ -5,6 +5,7 @@ Run: python verify_setup.py
 import sys
 import os
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -14,7 +15,7 @@ from auth.services import create_user_as_admin, list_users_as_admin
 from courses.models import get_courses_for_user, get_course_teachers, get_course_students
 from courses.services import create_course_admin, get_accessible_courses
 from courses.access import is_course_member, is_course_teacher, is_course_student, AccessDenied
-from ai.models import list_assistants_for_course
+from ai.models import list_assistants_for_course, count_chunks_for_document
 from ai.services import (
     get_course_assistants,
     start_course_chat,
@@ -162,31 +163,37 @@ def main():
 
     print("\n[10] RBAC — Document upload...")
     with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
-        f.write("test content")
+        f.write("test content for chunking " * 20)
         tmp_path = f.name
+
+    def _fake_embed(texts):
+        return [[float(i % 7) / 10.0] * 8 for i, _ in enumerate(texts)]
+
     try:
-        try:
-            upload_course_document(course["id"], "bad.txt", tmp_path, student["id"])
-            print("    FAIL — Student uploaded document (should be blocked)")
-            sys.exit(1)
-        except AccessDenied:
-            print("    OK — Student blocked from uploading document")
+        with patch("ai.services.embed_texts", side_effect=_fake_embed):
+            try:
+                upload_course_document(course["id"], "bad.txt", tmp_path, student["id"])
+                print("    FAIL — Student uploaded document (should be blocked)")
+                sys.exit(1)
+            except AccessDenied:
+                print("    OK — Student blocked from uploading document")
 
-        doc = upload_course_document(course["id"], "teacher_doc.txt", tmp_path, teacher["id"])
-        assert doc is not None
-        print("    OK — Teacher can upload document in assigned course")
+            doc = upload_course_document(course["id"], "teacher_doc.txt", tmp_path, teacher["id"])
+            assert doc is not None and doc.get("chunks_indexed", 0) > 0
+            assert count_chunks_for_document(doc["document"]["id"]) == doc["chunks_indexed"]
+            print("    OK — Teacher can upload document in assigned course")
 
-        doc_admin = upload_course_document(course["id"], "admin_doc.txt", tmp_path, admin["id"])
-        assert doc_admin is not None
-        print("    OK — Admin can upload document (override)")
+            doc_admin = upload_course_document(course["id"], "admin_doc.txt", tmp_path, admin["id"])
+            assert doc_admin is not None
+            print("    OK — Admin can upload document (override)")
 
-        outsider_student = model_create_user("outsider_student_rbac", "student", "Outsider Student")
-        try:
-            upload_course_document(course["id"], "bad.txt", tmp_path, outsider_student["id"])
-            print("    FAIL — User outside course uploaded document (should be blocked)")
-            sys.exit(1)
-        except AccessDenied:
-            print("    OK — User outside course blocked from uploading document")
+            outsider_student = model_create_user("outsider_student_rbac", "student", "Outsider Student")
+            try:
+                upload_course_document(course["id"], "bad.txt", tmp_path, outsider_student["id"])
+                print("    FAIL — User outside course uploaded document (should be blocked)")
+                sys.exit(1)
+            except AccessDenied:
+                print("    OK — User outside course blocked from uploading document")
     finally:
         os.unlink(tmp_path)
 

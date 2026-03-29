@@ -1,3 +1,4 @@
+import asyncio
 import html
 import os
 import json
@@ -21,15 +22,17 @@ from courses.services import (
     get_course_enrolled_students,
 )
 from courses.access import AccessDenied
+from ai.ollama_client import OllamaError
 from ai.services import (
     get_course_assistants,
     start_course_chat,
-    add_message_to_chat,
     create_course_assistant,
     upload_course_document,
     get_course_documents,
     delete_course_document,
+    generate_chat_response,
 )
+from core import config as ollix_config
 
 FORBIDDEN_MESSAGE = "This action is not permitted."
 STUDENT_COURSE_CMD = re.compile(r"^/course\s+(\S+)\s*$", re.I)
@@ -96,7 +99,7 @@ async def _refresh_admin_panel(user_id: str, message: str = "", message_type: st
         "_updateId": (panel.props.get("_updateId", 0) or 0) + 1,
     }
     panel.content = json.dumps(panel.props)
-    await panel.update()
+    asyncio.create_task(panel.update())
 
 
 def _empty_workspace_snapshot() -> dict:
@@ -196,7 +199,7 @@ async def _refresh_workspace_panel(
         "_updateId": (panel.props.get("_updateId", 0) or 0) + 1,
     }
     panel.content = json.dumps(panel.props)
-    await panel.update()
+    asyncio.create_task(panel.update())
 
 
 @cl.password_auth_callback
@@ -744,7 +747,7 @@ async def on_workspace_upload_document(action: cl.Action):
             content=f"Upload a document for **{course_title}**:",
             accept=["text/plain", "application/pdf", "application/msword",
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
-            max_size_mb=10,
+            max_size_mb=ollix_config.MAX_DOCUMENT_SIZE_MB,
             timeout=120,
         ).send()
         if not files:
@@ -755,12 +758,23 @@ async def on_workspace_upload_document(action: cl.Action):
         f = files[0]
         dest = os.path.join(".files", f.name)
         shutil.copy2(f.path, dest)
-        upload_course_document(course_id, f.name, dest, user_id, f.type or "")
+        result = await asyncio.to_thread(
+            upload_course_document, course_id, f.name, dest, user_id, f.type or ""
+        )
+        doc = result["document"]
         await _refresh_workspace_panel(
-            user_id, f"Uploaded **{f.name}**.", "success", selected_course_id=course_id,
+            user_id,
+            (
+                f"Uploaded **{doc['filename']}** — **{result['chunks_indexed']}** chunks indexed; "
+                f"embeddings: **{result['embedding_model']}** ({result['embedding_status']})."
+            ),
+            "success",
+            selected_course_id=course_id,
         )
     except AccessDenied:
         await _refresh_workspace_panel(user_id, FORBIDDEN_MESSAGE, "error", selected_course_id=course_id)
+    except OllamaError as e:
+        await _refresh_workspace_panel(user_id, str(e), "error", selected_course_id=course_id)
     except ValueError as e:
         await _refresh_workspace_panel(user_id, str(e), "error", selected_course_id=course_id)
 
@@ -1072,26 +1086,24 @@ async def on_message(message: cl.Message):
         return
 
     try:
-        add_message_to_chat(chat_record["id"], user_id, "user", message.content)
+        response_text = await asyncio.to_thread(
+            generate_chat_response, chat_record["id"], user_id, message.content
+        )
     except AccessDenied:
         await cl.Message(content=FORBIDDEN_MESSAGE).send()
         return
-
-    assistant_record = cl.user_session.get("assistant_record")
-    instructions = assistant_record["instructions"] if assistant_record else ""
-
-    response_text = (
-        f"[Phase 1 placeholder — no LLM connected yet]\n\n"
-        f"**Course:** {course_id[:8]}…\n"
-        f"**Assistant:** {assistant_record['name'] if assistant_record else 'N/A'}\n"
-        f"**Your message:** {message.content}\n\n"
-        f"_Connect an LLM in Phase 2 to get real responses._"
-    )
-
-    try:
-        add_message_to_chat(chat_record["id"], user_id, "assistant", response_text)
-    except AccessDenied:
-        await cl.Message(content=FORBIDDEN_MESSAGE).send()
+    except ValueError as e:
+        await cl.Message(content=str(e)).send()
+        return
+    except OllamaError as e:
+        await cl.Message(
+            content=(
+                f"**The local AI service (Ollama) is not available or returned an error.**\n\n{str(e)}\n\n"
+                "Check that Ollama is running, models are pulled (e.g. "
+                f"`ollama pull {ollix_config.OLLAMA_CHAT_MODEL}` and "
+                f"`ollama pull {ollix_config.OLLAMA_EMBED_MODEL}`), and that `OLLAMA_BASE_URL` points to your server."
+            )
+        ).send()
         return
 
     await cl.Message(content=response_text).send()

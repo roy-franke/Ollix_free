@@ -47,13 +47,11 @@ export default function WorkspacePanel() {
     }
   }, [props._updateId, props.messageType]);
 
-  async function doAction(name, payload) {
+  function doAction(name, payload) {
     setBusy(true);
-    try {
-      await callAction({ name, payload });
-    } catch {
-      setBusy(false);
-    }
+    const timeoutId = setTimeout(() => setBusy(false), 10000);
+    const done = () => { clearTimeout(timeoutId); setBusy(false); };
+    Promise.resolve(callAction({ name, payload })).then(done, done);
   }
 
   function refresh(courseId) {
