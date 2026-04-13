@@ -3,7 +3,6 @@ from uuid import uuid4
 
 from core.database import get_db, dict_from_row
 
-
 # ---------------------------------------------------------------------------
 # Assistants (always course-scoped)
 # ---------------------------------------------------------------------------
@@ -139,7 +138,6 @@ def list_messages(chat_id: str) -> list[dict]:
             (chat_id,),
         ).fetchall()
     return [dict(r) for r in rows]
-
 
 # ---------------------------------------------------------------------------
 # Documents (always course-scoped)
