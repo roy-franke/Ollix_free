@@ -1,0 +1,29 @@
+services:
+
+  ollama:
+    image: ollama/ollama
+    restart: always
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  app:
+    build: .
+    restart: always
+    depends_on:
+      - ollama
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Override localhost URL so the app reaches the ollama container
+      OLLAMA_BASE_URL: http://ollama:11434
+    volumes:
+      # Persist the database and uploaded files outside the container
+      - ./ollix.db:/app/ollix.db
+      - ./.files:/app/.files
+
+volumes:
+  ollama_data:

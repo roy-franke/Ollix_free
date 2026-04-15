@@ -1,0 +1,10 @@
+venv/
+ollix/
+__pycache__/
+*.pyc
+*.pyo
+.git/
+.env
+tests/
+*.db
+.files/

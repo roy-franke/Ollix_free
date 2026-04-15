@@ -199,7 +199,7 @@ async def _refresh_workspace_panel(
         "_updateId": (panel.props.get("_updateId", 0) or 0) + 1,
     }
     panel.content = json.dumps(panel.props)
-    asyncio.create_task(panel.update())
+    await panel.update()
 
 
 @cl.password_auth_callback
@@ -684,11 +684,13 @@ async def on_workspace_panel_refresh(action: cl.Action):
     if not _require_workspace_role(role):
         return
     p = action.payload or {}
-    if "course_id" not in p:
-        await _refresh_workspace_panel(user_id, "", "", selected_course_id=None)
-        return
+    course_id = (p.get("course_id") or "").strip()
+    if course_id:
+        cl.user_session.set("workspace_selected_course", course_id)
+    else:
+        course_id = cl.user_session.get("workspace_selected_course") or ""
     await _refresh_workspace_panel(
-        user_id, "", "", selected_course_id=p.get("course_id", ""),
+        user_id, "", "", selected_course_id=course_id or None,
     )
 
 

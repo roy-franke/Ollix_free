@@ -21,11 +21,11 @@ export default function WorkspacePanel() {
   const role = props.role || "";
   const isAdmin = role === "admin";
   const courses = props.courses || [];
-  const selectedCourseId = props.selectedCourseId || "";
   const students = props.students || [];
   const documents = props.documents || [];
   const assistants = props.assistants || [];
 
+  const [selectedCourseId, setSelectedCourseId] = useState(props.selectedCourseId || "");
   const [asstName, setAsstName] = useState("");
   const [asstInstructions, setAsstInstructions] = useState("");
   const [enrollGroup, setEnrollGroup] = useState("");
@@ -47,11 +47,13 @@ export default function WorkspacePanel() {
     }
   }, [props._updateId, props.messageType]);
 
-  function doAction(name, payload) {
+  async function doAction(name, payload) {
     setBusy(true);
-    const timeoutId = setTimeout(() => setBusy(false), 10000);
-    const done = () => { clearTimeout(timeoutId); setBusy(false); };
-    Promise.resolve(callAction({ name, payload })).then(done, done);
+    try {
+      await callAction({ name, payload });
+    } catch {
+      setBusy(false);
+    }
   }
 
   function refresh(courseId) {
@@ -115,10 +117,7 @@ export default function WorkspacePanel() {
           className={sel}
           value={selectedCourseId}
           disabled={!courses.length}
-          onChange={(e) => {
-            const id = e.target.value;
-            doAction("workspace_panel_refresh", { course_id: id });
-          }}
+          onChange={(e) => setSelectedCourseId(e.target.value)}
         >
           {!courses.length ? (
             <option value="">No courses</option>
