@@ -12,9 +12,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxslt1-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies (filter out pywin32 — Windows only, not available on Linux)
+# Install Python dependencies
+# requirements.txt is UTF-16 encoded (Windows), convert to UTF-8 first, then filter pywin32
 COPY requirements.txt .
-RUN grep -iv 'pywin32' requirements.txt > /tmp/requirements-linux.txt \
+RUN python3 -c "open('/tmp/req-utf8.txt','w',encoding='utf-8').write(open('requirements.txt','r',encoding='utf-16').read())" \
+    && grep -iv 'pywin32' /tmp/req-utf8.txt > /tmp/requirements-linux.txt \
     && pip install --no-cache-dir -r /tmp/requirements-linux.txt
 
 # Copy application code
