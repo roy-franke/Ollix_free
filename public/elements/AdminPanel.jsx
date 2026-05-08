@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 export default function AdminPanel() {
-  const [tab, setTab] = useState("users");
+  const [tab, setTab] = useState(props._activeTab || "users");
 
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -28,8 +28,8 @@ export default function AdminPanel() {
 
   const [teacherCourseId, setTeacherCourseId] = useState("");
   const [teacherId, setTeacherId] = useState("");
-  const [studentCourseId, setStudentCourseId] = useState("");
-  const [studentId, setStudentId] = useState("");
+  const [groupCourseId, setGroupCourseId] = useState("");
+  const [groupName, setGroupName] = useState("");
 
   const [busy, setBusy] = useState(false);
   const prevUpdate = useRef(props._updateId);
@@ -47,17 +47,28 @@ export default function AdminPanel() {
         setCourseDesc("");
         setTeacherCourseId("");
         setTeacherId("");
-        setStudentCourseId("");
-        setStudentId("");
+        setGroupCourseId("");
+        setGroupName("");
       }
     }
   }, [props._updateId, props.messageType]);
 
+  useEffect(() => {
+    if (props._activeTab) {
+      setTab(props._activeTab);
+    }
+  }, [props._activeTab]);
+
   async function doAction(name, payload) {
     setBusy(true);
     try {
-      await callAction({ name, payload });
+      await callAction({ name, payload: { ...payload, _tab: tab } });
     } catch {
+      setBusy(false);
+    } finally {
+      // Safety net: if the panel update never arrives (e.g. transport failure),
+      // ensure busy is always reset so the UI doesn't deadlock.
+      // The useEffect still handles _updateId-based form clearing on success.
       setBusy(false);
     }
   }
@@ -65,7 +76,7 @@ export default function AdminPanel() {
   const users = props.users || [];
   const courses = props.courses || [];
   const teachers = props.teachers || [];
-  const students = props.students || [];
+  const studentGroups = props.student_groups || [];
 
   const sel =
     "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus:outline-none focus:ring-1 focus:ring-ring";
@@ -366,16 +377,21 @@ export default function AdminPanel() {
           <Card>
             <CardHeader className="py-3 px-4">
               <CardTitle className="text-sm font-medium">
-                Assign Student to Course
+                Assign Student Group to Course
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-3 pt-0 flex flex-col gap-2.5">
+              <p className="text-xs text-muted-foreground -mt-1">
+                Bulk-enroll every student whose <em>Student group</em> matches
+                (e.g. Biology). Groups come from the value set on each student
+                in the Users tab.
+              </p>
               <div>
                 <Label className="text-xs mb-1">Course</Label>
                 <select
                   className={sel}
-                  value={studentCourseId}
-                  onChange={(e) => setStudentCourseId(e.target.value)}
+                  value={groupCourseId}
+                  onChange={(e) => setGroupCourseId(e.target.value)}
                 >
                   <option value="">Select course</option>
                   {courses.map((c) => (
@@ -386,35 +402,48 @@ export default function AdminPanel() {
                 </select>
               </div>
               <div>
-                <Label className="text-xs mb-1">Student</Label>
-                <select
-                  className={sel}
-                  value={studentId}
-                  onChange={(e) => setStudentId(e.target.value)}
-                >
-                  <option value="">Select student</option>
-                  {students.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.username} ({u.display_name})
-                    </option>
-                  ))}
-                </select>
+                <Label className="text-xs mb-1">Student group</Label>
+                {studentGroups.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-1.5">
+                    No student groups yet. Set <em>Student group</em> when
+                    creating student users.
+                  </p>
+                ) : (
+                  <select
+                    className={sel}
+                    value={groupName}
+                    onChange={(e) => setGroupName(e.target.value)}
+                  >
+                    <option value="">Select group</option>
+                    {studentGroups.map((g) => (
+                      <option key={g.label} value={g.label}>
+                        {g.label} ({g.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <Button
                 size="sm"
                 onClick={() =>
-                  doAction("admin_panel_assign_student", {
-                    course_id: studentCourseId,
-                    student_id: studentId,
+                  doAction("admin_panel_assign_group", {
+                    course_id: groupCourseId,
+                    group_name: groupName,
                   })
                 }
-                disabled={busy || !studentCourseId || !studentId}
+                disabled={
+                  busy ||
+                  !groupCourseId ||
+                  !groupName ||
+                  studentGroups.length === 0
+                }
                 className="gap-1.5"
               >
-                Assign Student
+                Assign Group
               </Button>
             </CardContent>
           </Card>
+
         </div>
       )}
     </div>

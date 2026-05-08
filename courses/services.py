@@ -8,6 +8,7 @@ from courses.models import (
     get_courses_for_user,
     get_course,
     list_courses,
+    list_student_groups,
     get_course_students,
 )
 from courses.access import require_admin, require_teacher_access, require_admin_or_teacher_in_course, AccessDenied
@@ -73,6 +74,12 @@ def list_courses_as_admin(admin_id: str) -> list[dict]:
     """List all courses. Admin only."""
     require_admin(admin_id)
     return list_courses()
+
+
+def list_student_groups_as_admin(admin_id: str) -> list[dict]:
+    """List distinct student-group labels with member counts. Admin only."""
+    require_admin(admin_id)
+    return list_student_groups()
 
 
 def assign_teacher_as_admin(course_id: str, teacher_id: str, admin_id: str) -> bool:

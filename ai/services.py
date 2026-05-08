@@ -4,7 +4,7 @@ import os
 
 from core import config
 from courses.access import AccessDenied, require_course_access, require_admin_or_teacher_in_course
-from courses.models import get_course
+from courses.models import get_course, get_course_students
 from ai import models as ai_models
 from ai.ollama_client import chat_with_ollama, embed_texts
 from ai.prompting import (
@@ -28,6 +28,11 @@ def create_course_assistant(
     model: str = "gpt-3.5-turbo",
 ) -> dict:
     require_admin_or_teacher_in_course(user_id, course_id)
+    if not get_course_students(course_id):
+        raise ValueError(
+            "Enroll a student group into this course before creating an "
+            "assistant. Use the Students panel to assign a cohort first."
+        )
     return ai_models.create_assistant(course_id, name, instructions, user_id, model)
 
 

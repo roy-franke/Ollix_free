@@ -24,6 +24,7 @@ export default function WorkspacePanel() {
   const students = props.students || [];
   const documents = props.documents || [];
   const assistants = props.assistants || [];
+  const studentGroups = props.student_groups || [];
 
   const [selectedCourseId, setSelectedCourseId] = useState(props.selectedCourseId || "");
   const [asstName, setAsstName] = useState("");
@@ -52,6 +53,11 @@ export default function WorkspacePanel() {
     try {
       await callAction({ name, payload });
     } catch {
+      setBusy(false);
+    } finally {
+      // Safety net: if the panel update never arrives (e.g. transport failure),
+      // ensure busy is always reset so the UI doesn't deadlock.
+      // The useEffect still handles _updateId-based form clearing on success.
       setBusy(false);
     }
   }
@@ -160,41 +166,72 @@ export default function WorkspacePanel() {
           {canManage && (
             <div className="flex flex-col gap-2 border-t pt-3 border-border/60">
               <span className="text-xs font-medium text-muted-foreground">Create assistant</span>
-              <div>
-                <Label className="text-xs mb-1">Name *</Label>
-                <Input
-                  value={asstName}
-                  onChange={(e) => setAsstName(e.target.value)}
-                  className="h-8 text-sm"
-                  placeholder="e.g. Tutor"
-                  disabled={busy}
-                />
-              </div>
-              <div>
-                <Label className="text-xs mb-1">Instructions</Label>
-                <Input
-                  value={asstInstructions}
-                  onChange={(e) => setAsstInstructions(e.target.value)}
-                  className="h-8 text-sm"
-                  placeholder="What should it do?"
-                  disabled={busy}
-                />
-              </div>
-              <Button
-                size="sm"
-                className="gap-1.5 w-fit"
-                disabled={busy || !asstName.trim()}
-                onClick={() =>
-                  doAction("workspace_create_assistant", {
-                    course_id: selectedCourseId,
-                    name: asstName.trim(),
-                    instructions: asstInstructions.trim(),
-                  })
-                }
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Create
-              </Button>
+              <p className="text-[10px] text-muted-foreground leading-snug">
+                Pick the cohort this assistant is for. The selected
+                <strong> Student group</strong> is enrolled into this course
+                automatically when you click Create.
+              </p>
+              {studentGroups.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground italic py-1">
+                  No student groups exist yet. Ask an admin to add students with
+                  a <strong>Student group</strong> set.
+                </p>
+              ) : (
+                <>
+                  <div>
+                    <Label className="text-xs mb-1">Student group *</Label>
+                    <select
+                      className={sel}
+                      value={enrollGroup}
+                      onChange={(e) => setEnrollGroup(e.target.value)}
+                      disabled={busy}
+                    >
+                      <option value="">Select group</option>
+                      {studentGroups.map((g) => (
+                        <option key={g.label} value={g.label}>
+                          {g.label} ({g.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <Label className="text-xs mb-1">Name *</Label>
+                    <Input
+                      value={asstName}
+                      onChange={(e) => setAsstName(e.target.value)}
+                      className="h-8 text-sm"
+                      placeholder="e.g. Tutor"
+                      disabled={busy}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs mb-1">Instructions</Label>
+                    <Input
+                      value={asstInstructions}
+                      onChange={(e) => setAsstInstructions(e.target.value)}
+                      className="h-8 text-sm"
+                      placeholder="What should it do?"
+                      disabled={busy}
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    className="gap-1.5 w-fit"
+                    disabled={busy || !asstName.trim() || !enrollGroup}
+                    onClick={() =>
+                      doAction("workspace_create_assistant", {
+                        course_id: selectedCourseId,
+                        name: asstName.trim(),
+                        instructions: asstInstructions.trim(),
+                        group_name: enrollGroup,
+                      })
+                    }
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Create
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </CardContent>
@@ -302,37 +339,12 @@ export default function WorkspacePanel() {
               ))}
             </ul>
           )}
-          {canManage && (
-            <div className="flex flex-col gap-2 border-t pt-3 border-border/60">
-              <span className="text-xs font-medium text-muted-foreground">
-                Enroll by student group (cohort)
-              </span>
-              <p className="text-[10px] text-muted-foreground leading-snug">
-                Adds every student whose <strong>Student group</strong> matches (e.g. Biology, Chemistry).
-                Admins set that field when creating users. Matching is case-insensitive.
-              </p>
-              <div className="flex gap-2 flex-wrap">
-                <Input
-                  value={enrollGroup}
-                  onChange={(e) => setEnrollGroup(e.target.value)}
-                  className="h-8 text-sm max-w-[220px]"
-                  placeholder="e.g. Biology"
-                  disabled={busy}
-                />
-                <Button
-                  size="sm"
-                  disabled={busy || !enrollGroup.trim()}
-                  onClick={() =>
-                    doAction("workspace_enroll_group", {
-                      course_id: selectedCourseId,
-                      group_name: enrollGroup.trim(),
-                    })
-                  }
-                >
-                  Enroll group
-                </Button>
-              </div>
-            </div>
+          {canManage && students.length === 0 && (
+            <p className="text-[11px] text-muted-foreground italic leading-snug">
+              Students are enrolled automatically when you create an assistant
+              in the Assistants card above (pick a <strong>Student group</strong>
+              there).
+            </p>
           )}
         </CardContent>
       </Card>

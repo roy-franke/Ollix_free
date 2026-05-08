@@ -12,6 +12,7 @@ from courses.services import (
     get_accessible_courses,
     create_course_admin,
     list_courses_as_admin,
+    list_student_groups_as_admin,
     assign_teacher_as_admin,
     assign_student_as_admin,
     enroll_student_in_course,
@@ -21,6 +22,7 @@ from courses.services import (
     unenroll_student_as_admin,
     get_course_enrolled_students,
 )
+from courses.models import list_student_groups
 from courses.access import AccessDenied
 from ai.ollama_client import OllamaError
 from ai.services import (
@@ -56,6 +58,7 @@ async def _open_admin_panel(user_id: str):
     try:
         users = list_users_as_admin(user_id)
         courses = list_courses_as_admin(user_id)
+        student_groups = list_student_groups_as_admin(user_id)
     except AccessDenied:
         await cl.Message(content=FORBIDDEN_MESSAGE).send()
         return
@@ -67,6 +70,7 @@ async def _open_admin_panel(user_id: str):
             "courses": courses,
             "teachers": [u for u in users if u["role"] == "teacher"],
             "students": [u for u in users if u["role"] == "student"],
+            "student_groups": student_groups,
             "message": "",
             "messageType": "",
             "_updateId": 0,
@@ -78,28 +82,46 @@ async def _open_admin_panel(user_id: str):
     await cl.ElementSidebar.set_elements([panel])
 
 
-async def _refresh_admin_panel(user_id: str, message: str = "", message_type: str = ""):
-    """Refresh the admin panel element with fresh data from the database."""
-    panel = cl.user_session.get("admin_panel")
-    if not panel:
+async def _refresh_admin_panel(
+    user_id: str,
+    message: str = "",
+    message_type: str = "",
+    *,
+    active_tab: str = "users",
+):
+    """Refresh the admin panel by mounting a brand-new CustomElement each time.
+
+    Creating a fresh element (new UUID) forces Chainlit to fully unmount the old
+    React component and mount a new one with the latest props.  Re-using the same
+    element object causes Chainlit to emit an internal update_element event that
+    only reliably propagates scalar props — not array props like users/courses.
+    """
+    old_panel = cl.user_session.get("admin_panel")
+    if not old_panel:
         return
     try:
         users = list_users_as_admin(user_id)
         courses = list_courses_as_admin(user_id)
+        student_groups = list_student_groups_as_admin(user_id)
     except AccessDenied:
         return
 
-    panel.props = {
+    new_props = {
         "users": users,
         "courses": courses,
         "teachers": [u for u in users if u["role"] == "teacher"],
         "students": [u for u in users if u["role"] == "student"],
+        "student_groups": student_groups,
         "message": message,
         "messageType": message_type,
-        "_updateId": (panel.props.get("_updateId", 0) or 0) + 1,
+        "_updateId": (old_panel.props.get("_updateId", 0) or 0) + 1,
+        "_activeTab": active_tab,
     }
-    panel.content = json.dumps(panel.props)
-    asyncio.create_task(panel.update())
+    panel = cl.CustomElement(name="AdminPanel", props=new_props)
+    panel.content = json.dumps(new_props)
+    cl.user_session.set("admin_panel", panel)
+    await cl.ElementSidebar.set_title("Admin Panel")
+    await cl.ElementSidebar.set_elements([panel])
 
 
 def _empty_workspace_snapshot() -> dict:
@@ -147,6 +169,7 @@ async def _open_workspace_panel(user_id: str):
             "role": role,
             "courses": courses,
             "selectedCourseId": selected,
+            "student_groups": list_student_groups(),
             **snap,
             "message": "",
             "messageType": "",
@@ -189,17 +212,21 @@ async def _refresh_workspace_panel(
         sel = courses[0]["id"]
 
     snap = _workspace_snapshot(user_id, sel) if sel else _empty_workspace_snapshot()
-    panel.props = {
+    new_props = {
         "role": role,
         "courses": courses,
         "selectedCourseId": sel,
+        "student_groups": list_student_groups(),
         **snap,
         "message": message,
         "messageType": message_type,
         "_updateId": (panel.props.get("_updateId", 0) or 0) + 1,
     }
-    panel.content = json.dumps(panel.props)
-    await panel.update()
+    panel = cl.CustomElement(name="WorkspacePanel", props=new_props)
+    panel.content = json.dumps(new_props)
+    cl.user_session.set("workspace_panel", panel)
+    await cl.ElementSidebar.set_title("Workspace")
+    await cl.ElementSidebar.set_elements([panel])
 
 
 @cl.password_auth_callback
@@ -279,6 +306,26 @@ def _header_course_state_marker(course_id: str, course_title: str) -> str:
         + html.escape(course_title, quote=True)
         + '" style="display:none;width:0;height:0;overflow:hidden" aria-hidden="true"></span>'
     )
+
+
+async def _push_header_context_refresh(user_id: str, role: str) -> None:
+    """Re-emit the hidden bootstrap span so the header **Class** and
+    **Assistant** dropdowns pick up newly created courses/assistants in the
+    *current* session without requiring a logout/login round-trip.
+
+    The frontend (``public/admin-ui.js``) watches the DOM with a
+    ``MutationObserver`` and rebuilds the menus whenever it sees a fresh
+    ``data-ollix-chat-contexts`` marker.
+    """
+    try:
+        if role == "admin":
+            courses = list_courses_as_admin(user_id)
+        else:
+            courses = get_accessible_courses(user_id)
+    except AccessDenied:
+        return
+    marker = _chat_header_contexts_bootstrap(user_id, courses)
+    await cl.Message(content=marker).send()
 
 
 def _admin_menu_actions():
@@ -590,13 +637,15 @@ async def on_admin_assign_student_confirm(action: cl.Action):
 @cl.action_callback("admin_panel_refresh")
 async def on_panel_refresh(action: cl.Action):
     cl_user = cl.user_session.get("user")
-    await _refresh_admin_panel(cl_user.metadata["user_id"])
+    tab = (action.payload or {}).get("_tab") or "users"
+    await _refresh_admin_panel(cl_user.metadata["user_id"], active_tab=tab)
 
 
 @cl.action_callback("admin_panel_create_user")
 async def on_panel_create_user(action: cl.Action):
     cl_user = cl.user_session.get("user")
     user_id = cl_user.metadata["user_id"]
+    tab = (action.payload or {}).get("_tab") or "users"
     try:
         created = create_user_as_admin(
             user_id,
@@ -607,17 +656,20 @@ async def on_panel_create_user(action: cl.Action):
         )
         await _refresh_admin_panel(
             user_id, f"User '{created['username']}' ({created['role']}) created.", "success",
+            active_tab=tab,
         )
     except AccessDenied:
-        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error")
+        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error", active_tab=tab)
     except ValueError as e:
-        await _refresh_admin_panel(user_id, str(e), "error")
+        await _refresh_admin_panel(user_id, str(e), "error", active_tab=tab)
 
 
 @cl.action_callback("admin_panel_create_course")
 async def on_panel_create_course(action: cl.Action):
     cl_user = cl.user_session.get("user")
     user_id = cl_user.metadata["user_id"]
+    role = cl_user.metadata.get("role", "")
+    tab = (action.payload or {}).get("_tab") or "courses"
     try:
         course = create_course_admin(
             action.payload.get("title", ""),
@@ -626,45 +678,60 @@ async def on_panel_create_course(action: cl.Action):
         )
         await _refresh_admin_panel(
             user_id, f"Course '{course['title']}' created.", "success",
+            active_tab=tab,
         )
+        await _push_header_context_refresh(user_id, role)
     except AccessDenied:
-        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error")
+        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error", active_tab=tab)
     except ValueError as e:
-        await _refresh_admin_panel(user_id, str(e), "error")
+        await _refresh_admin_panel(user_id, str(e), "error", active_tab=tab)
 
 
 @cl.action_callback("admin_panel_assign_teacher")
 async def on_panel_assign_teacher(action: cl.Action):
     cl_user = cl.user_session.get("user")
     user_id = cl_user.metadata["user_id"]
+    tab = (action.payload or {}).get("_tab") or "assign"
     try:
         assign_teacher_as_admin(
             action.payload.get("course_id", ""),
             action.payload.get("teacher_id", ""),
             user_id,
         )
-        await _refresh_admin_panel(user_id, "Teacher assigned to course.", "success")
+        await _refresh_admin_panel(user_id, "Teacher assigned to course.", "success", active_tab=tab)
     except AccessDenied:
-        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error")
+        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error", active_tab=tab)
     except ValueError as e:
-        await _refresh_admin_panel(user_id, str(e), "error")
+        await _refresh_admin_panel(user_id, str(e), "error", active_tab=tab)
 
 
-@cl.action_callback("admin_panel_assign_student")
-async def on_panel_assign_student(action: cl.Action):
+@cl.action_callback("admin_panel_assign_group")
+async def on_panel_assign_group(action: cl.Action):
+    """Bulk-enroll every student in a group (e.g. "Biology") into a course."""
     cl_user = cl.user_session.get("user")
     user_id = cl_user.metadata["user_id"]
-    try:
-        assign_student_as_admin(
-            action.payload.get("course_id", ""),
-            action.payload.get("student_id", ""),
-            user_id,
+    tab = (action.payload or {}).get("_tab") or "assign"
+    course_id = (action.payload.get("course_id") or "").strip()
+    group_name = (action.payload.get("group_name") or "").strip()
+    if not course_id or not group_name:
+        await _refresh_admin_panel(
+            user_id, "Course and student group are required.", "error", active_tab=tab
         )
-        await _refresh_admin_panel(user_id, "Student assigned to course.", "success")
+        return
+    try:
+        matched, new_c, already_c = assign_student_group_as_admin(
+            course_id, group_name, user_id
+        )
+        msg = (
+            f"Group **{group_name}**: **{new_c}** newly enrolled, "
+            f"**{already_c}** already in this course "
+            f"({matched} students in that group)."
+        )
+        await _refresh_admin_panel(user_id, msg, "success", active_tab=tab)
     except AccessDenied:
-        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error")
+        await _refresh_admin_panel(user_id, FORBIDDEN_MESSAGE, "error", active_tab=tab)
     except ValueError as e:
-        await _refresh_admin_panel(user_id, str(e), "error")
+        await _refresh_admin_panel(user_id, str(e), "error", active_tab=tab)
 
 
 # ---------------------------------------------------------------------------
@@ -696,6 +763,7 @@ async def on_workspace_panel_refresh(action: cl.Action):
 
 @cl.action_callback("workspace_create_assistant")
 async def on_workspace_create_assistant(action: cl.Action):
+    """Single-button flow: enroll the chosen student group, then create the assistant."""
     cl_user = cl.user_session.get("user")
     user_id = cl_user.metadata["user_id"]
     role = cl_user.metadata.get("role", "")
@@ -706,16 +774,34 @@ async def on_workspace_create_assistant(action: cl.Action):
     course_id = (payload.get("course_id") or "").strip()
     name = (payload.get("name") or "").strip()
     instructions = (payload.get("instructions") or "").strip()
-    if not course_id or not name:
+    group_name = (payload.get("group_name") or "").strip()
+    if not course_id or not name or not group_name:
         await _refresh_workspace_panel(
-            user_id, "Course and assistant name are required.", "error", selected_course_id=course_id or None,
+            user_id,
+            "Course, student group and assistant name are required.",
+            "error",
+            selected_course_id=course_id or None,
         )
         return
     try:
+        if role == "admin":
+            matched, new_c, _already_c = assign_student_group_as_admin(course_id, group_name, user_id)
+        else:
+            matched, new_c, _already_c = enroll_student_group_in_course(course_id, group_name, user_id)
         create_course_assistant(course_id, name, instructions, user_id)
-        await _refresh_workspace_panel(
-            user_id, f"Assistant **{name}** created.", "success", selected_course_id=course_id,
-        )
+        if new_c:
+            msg = (
+                f"Assistant **{name}** created. Enrolled **{new_c}** new "
+                f"student(s) from group **{group_name}** "
+                f"({matched} total in cohort)."
+            )
+        else:
+            msg = (
+                f"Assistant **{name}** created. Group **{group_name}** "
+                f"already enrolled ({matched} student(s))."
+            )
+        await _refresh_workspace_panel(user_id, msg, "success", selected_course_id=course_id)
+        await _push_header_context_refresh(user_id, role)
     except AccessDenied:
         await _refresh_workspace_panel(user_id, FORBIDDEN_MESSAGE, "error", selected_course_id=course_id)
     except ValueError as e:
@@ -803,38 +889,6 @@ async def on_workspace_delete_document(action: cl.Action):
         await _refresh_workspace_panel(user_id, msg, mtype, selected_course_id=course_id)
     except AccessDenied:
         await _refresh_workspace_panel(user_id, FORBIDDEN_MESSAGE, "error", selected_course_id=course_id)
-
-
-@cl.action_callback("workspace_enroll_group")
-async def on_workspace_enroll_group(action: cl.Action):
-    cl_user = cl.user_session.get("user")
-    user_id = cl_user.metadata["user_id"]
-    role = cl_user.metadata.get("role", "")
-    if not _require_workspace_role(role):
-        await cl.Message(content=FORBIDDEN_MESSAGE).send()
-        return
-    payload = action.payload or {}
-    course_id = (payload.get("course_id") or "").strip()
-    group_name = (payload.get("group_name") or "").strip()
-    if not course_id or not group_name:
-        await _refresh_workspace_panel(
-            user_id, "Course and group name are required.", "error", selected_course_id=course_id or None,
-        )
-        return
-    try:
-        if role == "admin":
-            matched, new_c, already_c = assign_student_group_as_admin(course_id, group_name, user_id)
-        else:
-            matched, new_c, already_c = enroll_student_group_in_course(course_id, group_name, user_id)
-        msg = (
-            f"Group **{group_name}**: **{new_c}** newly enrolled, **{already_c}** already in this course "
-            f"({matched} students in that group)."
-        )
-        await _refresh_workspace_panel(user_id, msg, "success", selected_course_id=course_id)
-    except AccessDenied:
-        await _refresh_workspace_panel(user_id, FORBIDDEN_MESSAGE, "error", selected_course_id=course_id)
-    except ValueError as e:
-        await _refresh_workspace_panel(user_id, str(e), "error", selected_course_id=course_id)
 
 
 @cl.action_callback("workspace_unenroll_student")

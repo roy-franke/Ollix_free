@@ -97,6 +97,27 @@ def assign_student(course_id: str, user_id: str) -> bool:
     return cur.rowcount > 0
 
 
+def list_student_groups() -> list[dict]:
+    """Distinct student_group labels across student users, with member count.
+
+    Returns rows shaped like ``{"label": "Biology", "count": 12}`` ordered
+    alphabetically by label. The original casing of the *first* user in each
+    group is preserved as the canonical label; matching is case-insensitive
+    so "Biology" and "biology" collapse into one bucket.
+    """
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT trim(student_group) AS label, COUNT(*) AS count
+               FROM users
+               WHERE role = 'student'
+                 AND student_group IS NOT NULL
+                 AND trim(student_group) != ''
+               GROUP BY lower(trim(student_group))
+               ORDER BY label COLLATE NOCASE""",
+        ).fetchall()
+    return [{"label": r["label"], "count": r["count"]} for r in rows]
+
+
 def list_students_in_group(group_label: str) -> list[dict]:
     """All student-role users whose student_group matches (case-insensitive, trimmed)."""
     raw = (group_label or "").strip()

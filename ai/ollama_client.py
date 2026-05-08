@@ -23,9 +23,14 @@ def _assert_local_base_url(base: str) -> None:
 
     parsed = urlparse(base)
     host = (parsed.hostname or "").lower()
-    if host not in ("localhost", "127.0.0.1", "::1"):
+    # Allow loopback for bare-metal runs and known private hostnames for
+    # containerised setups (Docker Compose service name, Docker Desktop's
+    # host gateway). These never leave the local machine / compose network.
+    allowed = {"localhost", "127.0.0.1", "::1", "ollama", "host.docker.internal"}
+    if host not in allowed:
         raise OllamaError(
-            f"LOCAL_ONLY is enabled but OLLAMA_BASE_URL host is {host!r}; use localhost or 127.0.0.1."
+            f"LOCAL_ONLY is enabled but OLLAMA_BASE_URL host is {host!r}; "
+            f"expected one of {sorted(allowed)}."
         )
 
 
