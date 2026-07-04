@@ -101,6 +101,15 @@ def list_chats_for_course(course_id: str, user_id: str | None = None) -> list[di
     return [dict(r) for r in rows]
 
 
+def list_chats_for_user(user_id: str) -> list[dict]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC",
+            (user_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def delete_chat(chat_id: str) -> bool:
     with get_db() as conn:
         cur = conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))

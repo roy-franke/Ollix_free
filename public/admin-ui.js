@@ -1,6 +1,6 @@
 /**
- * Ollix: fixed left dock — Workspace + Admin (Chainlit chat often uses Shadow DOM;
- * role marker must be found with a deep tree walk). Opens /workspace and /admin.
+ * Ollix: fixed left dock — Workspace + Admin. Custom dropdowns for class/assistant
+ * so styling is fully under our control (native <select> options ignore CSS in Chrome/Edge).
  */
 (function () {
   "use strict";
@@ -15,11 +15,20 @@
   var DOCK_ID = "ollix-app-dock";
   var RAIL_ID = "ollix-sidebar-rail";
   var COURSE_WRAP_ID = "ollix-student-course-wrap";
+  var CHATS_SECTION_ID = "ollix-chats-section";
+  var STORAGE_RECENT_CHATS = "ollix_recent_chats_json";
+
+  var ICON_CHAT =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:0.65"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
 
   var ICON_WORKSPACE =
     '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ollix-sidebar-nav-icon"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>';
   var ICON_ADMIN =
     '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ollix-sidebar-nav-icon"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+  // -------------------------------------------------------------------------
+  // Shadow DOM helpers
+  // -------------------------------------------------------------------------
 
   function queryShadowDeep(selector) {
     function walk(node) {
@@ -62,6 +71,10 @@
     return out;
   }
 
+  // -------------------------------------------------------------------------
+  // Login / session helpers
+  // -------------------------------------------------------------------------
+
   function isLoginPage() {
     if (window.location.pathname.indexOf("/login") >= 0) return true;
     var pwdInput = document.querySelector('input[type="password"]');
@@ -75,10 +88,147 @@
     sessionStorage.removeItem(STORAGE_CURRENT_COURSE_TITLE);
     sessionStorage.removeItem(STORAGE_CURRENT_ASSISTANT_ID);
     sessionStorage.removeItem(STORAGE_CURRENT_ASSISTANT_NAME);
+    sessionStorage.removeItem(STORAGE_RECENT_CHATS);
+  }
+
+  // -------------------------------------------------------------------------
+  // Login page — scrub raw auth error toasts ("Unauthorized: credentialsSignin")
+  // -------------------------------------------------------------------------
+
+  var SCRUB_PATTERNS = ["credentialsSignin", "Unauthorized"];
+
+  function scrubAuthErrorToasts() {
+    if (!isLoginPage()) return;
+    // Walk every leaf text node; if it matches a raw error pattern, find its
+    // nearest toast container (role=alert or data-sonner-toast) and hide it.
+    var all = document.querySelectorAll("*");
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.children.length > 0) continue; // leaf nodes only
+      var text = (el.textContent || "").trim();
+      var matched = false;
+      for (var p = 0; p < SCRUB_PATTERNS.length; p++) {
+        if (text.indexOf(SCRUB_PATTERNS[p]) >= 0) { matched = true; break; }
+      }
+      if (!matched) continue;
+      // Walk up to find the toast wrapper and hide it
+      var node = el;
+      for (var d = 0; d < 10; d++) {
+        node = node.parentElement;
+        if (!node || node === document.body) break;
+        var role = node.getAttribute("role") || "";
+        var hasSonner = node.hasAttribute("data-sonner-toast");
+        var hasAlert = role === "alert" || role === "status";
+        if (hasSonner || hasAlert) {
+          node.style.setProperty("display", "none", "important");
+          break;
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Student mode — hide file-attach button
+  // -------------------------------------------------------------------------
+
+  function applyStudentMode() {
+    document.body.classList.add("ollix-student-mode");
+    // CSS covers the normal DOM; this covers any elements inside shadow roots
+    var selectors = [
+      'button[aria-label="Attach files"]',
+      '[data-testid="attach-button"]',
+      'button[title*="ttach"]',
+    ];
+    for (var s = 0; s < selectors.length; s++) {
+      var els = queryShadowDeepAll(selectors[s]);
+      for (var i = 0; i < els.length; i++) {
+        els[i].style.setProperty("display", "none", "important");
+      }
+    }
+  }
+
+  function clearStudentMode() {
+    document.body.classList.remove("ollix-student-mode");
+  }
+
+  // -------------------------------------------------------------------------
+  // Recent chats helpers
+  // -------------------------------------------------------------------------
+
+  function readRecentChats() {
+    // Read from DOM marker if present (sent by backend after panel refresh)
+    var markers = queryShadowDeepAll("[data-ollix-recent-chats]");
+    var last = markers.length ? markers[markers.length - 1] : null;
+    if (last) {
+      var raw = last.getAttribute("data-ollix-recent-chats");
+      if (raw) {
+        try {
+          JSON.parse(raw);
+          sessionStorage.setItem(STORAGE_RECENT_CHATS, raw);
+          return JSON.parse(raw);
+        } catch (e) {}
+      }
+    }
+    var stored = sessionStorage.getItem(STORAGE_RECENT_CHATS);
+    if (stored) {
+      try { return JSON.parse(stored); } catch (e) {}
+    }
+    return null; // null = no data yet; [] = empty list
+  }
+
+  function updateChatsSection(chats) {
+    var section = document.getElementById(CHATS_SECTION_ID);
+    if (!section) return;
+
+    // Signature check: skip rebuild if the data hasn't changed.
+    // This prevents the clear→rebuild loop triggered by MutationObserver.
+    var sig = JSON.stringify(chats);
+    if (section.getAttribute("data-ollix-chats-sig") === sig) return;
+    section.setAttribute("data-ollix-chats-sig", sig);
+
+    var list = section.querySelector(".ollix-chats-list");
+    if (!list) return;
+
+    list.innerHTML = "";
+
+    if (!chats || chats.length === 0) {
+      var empty = document.createElement("p");
+      empty.className = "ollix-chats-empty";
+      empty.textContent = "No recent chats.";
+      list.appendChild(empty);
+      return;
+    }
+
+    for (var i = 0; i < chats.length; i++) {
+      (function (chat) {
+        var item = document.createElement("button");
+        item.type = "button";
+        item.className = "ollix-chat-item";
+        item.title = chat.title || chat.id;
+        item.innerHTML = ICON_CHAT + '<span class="ollix-chat-item-label">' + escHtml(chat.title || chat.id) + "</span>";
+        item.onclick = function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          // Navigate to a fresh session so the chat history replaces (not appends to) the current view
+          sessionStorage.setItem("ollix_resume_chat_id", chat.id);
+          window.location.assign("/");
+        };
+        list.appendChild(item);
+      })(chats[i]);
+    }
+  }
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   function cleanupForLoginPage() {
     clearCachedSession();
+    clearStudentMode();
 
     var dock = document.getElementById(DOCK_ID);
     if (dock) dock.remove();
@@ -119,6 +269,10 @@
     }
     return sessionStorage.getItem(STORAGE_KEY) || "";
   }
+
+  // -------------------------------------------------------------------------
+  // Chat command helpers
+  // -------------------------------------------------------------------------
 
   function tryHideSlashBubble(cmd) {
     var root = document.querySelector("main") || document.getElementById("root") || document.body;
@@ -196,6 +350,8 @@
     if (text.indexOf("/course ") === 0) scheduleHideSlashBubblePrefix("/course");
     else if (text.indexOf("/pick ") === 0) scheduleHideSlashBubblePrefix("/pick");
     else if (text.indexOf("/assistant ") === 0) scheduleHideSlashBubblePrefix("/assistant");
+    else if (text.indexOf("/openchat ") === 0) scheduleHideSlashBubblePrefix("/openchat");
+    else if (text === "/help") scheduleHideSlashBubble("/help");
     else scheduleHideSlashBubble(text);
     var nativeSet = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
     nativeSet.call(input, text);
@@ -206,6 +362,10 @@
     }, 200);
     return true;
   }
+
+  // -------------------------------------------------------------------------
+  // Dock (left sidebar)
+  // -------------------------------------------------------------------------
 
   function removeDock() {
     var d = document.getElementById(DOCK_ID);
@@ -235,10 +395,12 @@
     rail.setAttribute("data-ollix-sidebar-nav", "1");
     rail.setAttribute("data-ollix-rail-role", role);
 
-    var hint = document.createElement("div");
-    hint.className = "ollix-sidebar-rail-hint";
-    hint.textContent = "Course tools";
-    rail.appendChild(hint);
+    if (role !== "student") {
+      var hint = document.createElement("div");
+      hint.className = "ollix-sidebar-rail-hint";
+      hint.textContent = "Course tools";
+      rail.appendChild(hint);
+    }
 
     if (role === "teacher" || role === "admin") {
       rail.appendChild(makeNavButton("workspace", "Workspace", ICON_WORKSPACE, "/workspace"));
@@ -246,23 +408,34 @@
     if (role === "admin") {
       rail.appendChild(makeNavButton("admin", "Admin", ICON_ADMIN, "/admin"));
     }
+
+    // Chats section
+    var chatsSection = document.createElement("div");
+    chatsSection.id = CHATS_SECTION_ID;
+    chatsSection.className = "ollix-chats-section";
+
+    var chatsHint = document.createElement("div");
+    chatsHint.className = "ollix-sidebar-rail-hint ollix-chats-hint";
+    chatsHint.textContent = "Recent Chats";
+    chatsSection.appendChild(chatsHint);
+
+    var chatsList = document.createElement("div");
+    chatsList.className = "ollix-chats-list";
+    var empty = document.createElement("p");
+    empty.className = "ollix-chats-empty";
+    empty.textContent = "No recent chats.";
+    chatsList.appendChild(empty);
+    chatsSection.appendChild(chatsList);
+
+    rail.appendChild(chatsSection);
     return rail;
   }
 
   function injectOllixDock() {
-    if (isLoginPage()) {
-      removeDock();
-      return;
-    }
+    if (isLoginPage()) { removeDock(); return; }
     var role = getRole();
-    if (!role || role === "student") {
-      removeDock();
-      return;
-    }
-    if (role !== "admin" && role !== "teacher") {
-      removeDock();
-      return;
-    }
+    if (!role) { removeDock(); return; }
+    if (role !== "admin" && role !== "teacher" && role !== "student") { removeDock(); return; }
 
     var dock = document.getElementById(DOCK_ID);
     var rail = document.getElementById(RAIL_ID);
@@ -279,6 +452,165 @@
     document.body.appendChild(dock);
     document.body.classList.add("ollix-dock-padding");
   }
+
+  // -------------------------------------------------------------------------
+  // Custom dropdown factory
+  // Native <select> option lists ignore CSS in Chrome/Edge on Windows.
+  // We build our own dropdown from divs for full styling control.
+  // -------------------------------------------------------------------------
+
+  function makeCustomSelect(placeholderLabel, extraClass) {
+    var wrapper = document.createElement("div");
+    wrapper.className = "ollix-cs" + (extraClass ? " " + extraClass : "");
+
+    var trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "ollix-cs-trigger";
+
+    var trigText = document.createElement("span");
+    trigText.className = "ollix-cs-trigger-text";
+    trigText.textContent = placeholderLabel;
+    trigger.appendChild(trigText);
+
+    var arrow = document.createElement("span");
+    arrow.className = "ollix-cs-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    trigger.appendChild(arrow);
+
+    var panel = document.createElement("div");
+    panel.className = "ollix-cs-panel";
+    panel.style.display = "none";
+
+    wrapper.appendChild(trigger);
+    wrapper.appendChild(panel);
+
+    var _value = "";
+    var _items = [];
+    var _handlers = [];
+
+    function _isOpen() { return panel.style.display !== "none"; }
+
+    function _close() {
+      panel.style.display = "none";
+      wrapper.removeAttribute("data-ollix-open");
+    }
+
+    function _open() {
+      panel.style.display = "block";
+      wrapper.setAttribute("data-ollix-open", "1");
+    }
+
+    trigger.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (_isOpen()) _close(); else _open();
+    });
+
+    // Close when clicking outside this dropdown
+    document.addEventListener("click", function (e) {
+      if (!wrapper.contains(e.target)) _close();
+    }, true);
+
+    function _updateTrigger(overrideLabel) {
+      if (overrideLabel !== undefined) {
+        trigText.textContent = overrideLabel || placeholderLabel;
+        return;
+      }
+      var match = null;
+      for (var i = 0; i < _items.length; i++) {
+        if (_items[i].value === _value) { match = _items[i]; break; }
+      }
+      trigText.textContent = (match && !match.placeholder) ? match.label : placeholderLabel;
+    }
+
+    function _refreshHighlights() {
+      var opts = panel.querySelectorAll(".ollix-cs-opt");
+      for (var i = 0; i < opts.length; i++) {
+        var o = opts[i];
+        if (o.getAttribute("data-val") === _value) {
+          o.classList.add("ollix-cs-opt-active");
+        } else {
+          o.classList.remove("ollix-cs-opt-active");
+        }
+      }
+    }
+
+    function populate(items) {
+      _items = items || [];
+      panel.innerHTML = "";
+      for (var i = 0; i < _items.length; i++) {
+        (function (item) {
+          var opt = document.createElement("div");
+          opt.className = "ollix-cs-opt";
+          if (item.placeholder) opt.classList.add("ollix-cs-opt-placeholder");
+          if (item.disabled)    opt.classList.add("ollix-cs-opt-disabled");
+          if (item.value === _value && !item.placeholder) opt.classList.add("ollix-cs-opt-active");
+          opt.setAttribute("data-val", item.value != null ? String(item.value) : "");
+          opt.textContent = item.label;
+          if (!item.disabled && !item.placeholder) {
+            opt.addEventListener("click", function (e) {
+              e.stopPropagation();
+              _value = String(item.value);
+              _updateTrigger(item.label);
+              _refreshHighlights();
+              _close();
+              for (var h = 0; h < _handlers.length; h++) _handlers[h](_value);
+            });
+          }
+          panel.appendChild(opt);
+        })(_items[i]);
+      }
+      _updateTrigger();
+    }
+
+    function getValue() { return _value; }
+
+    function setValue(val, label) {
+      _value = val != null ? String(val) : "";
+      _updateTrigger(label);
+      _refreshHighlights();
+    }
+
+    function onChange(handler) { _handlers.push(handler); }
+
+    var _loadingTimer = null;
+
+    function setLoading(on) {
+      if (_loadingTimer) { clearTimeout(_loadingTimer); _loadingTimer = null; }
+      trigger.disabled = on;
+      if (on) {
+        wrapper.setAttribute("data-ollix-loading", "1");
+        trigText.textContent = "Loading\u2026";
+        // Safety fallback: clear loading after 8 s so UI never gets stuck
+        _loadingTimer = setTimeout(function () { setLoading(false); }, 8000);
+      } else {
+        wrapper.removeAttribute("data-ollix-loading");
+        trigger.disabled = false;
+        _updateTrigger();
+      }
+    }
+
+    // Clear loading automatically whenever populate() re-renders the list
+    var _origPopulate = populate;
+    populate = function (items) {
+      if (_loadingTimer) { clearTimeout(_loadingTimer); _loadingTimer = null; }
+      wrapper.removeAttribute("data-ollix-loading");
+      trigger.disabled = false;
+      _origPopulate(items);
+    };
+
+    return {
+      el: wrapper,
+      populate: populate,
+      getValue: getValue,
+      setValue: setValue,
+      onChange: onChange,
+      setLoading: setLoading,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Course wrap helpers
+  // -------------------------------------------------------------------------
 
   function findCourseWrap() {
     var byId = document.getElementById(COURSE_WRAP_ID);
@@ -345,10 +677,7 @@
         var parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) continue;
         for (var k = 0; k < out.length; k++) {
-          if (out[k].id === cid) {
-            out[k].assistants = parsed;
-            break;
-          }
+          if (out[k].id === cid) { out[k].assistants = parsed; break; }
         }
       } catch (e2) {}
     }
@@ -391,9 +720,11 @@
     };
   }
 
-  function headerRegionTopMax() {
-    return 165;
-  }
+  // -------------------------------------------------------------------------
+  // Header slot detection (unchanged logic)
+  // -------------------------------------------------------------------------
+
+  function headerRegionTopMax() { return 165; }
 
   function isInHeaderBand(el) {
     var r = el.getBoundingClientRect();
@@ -414,7 +745,6 @@
     return candidates[0] || null;
   }
 
-  /** Match visible header controls by visible label (Chainlit often has no chat profile / no <header> when only one profile). */
   function findHeaderControlByNeedle(needleLower) {
     var all = queryShadowDeepAll("a, button, [role='button']");
     for (var i = 0; i < all.length; i++) {
@@ -428,10 +758,6 @@
     return null;
   }
 
-  /**
-   * Far left of the chat chrome: insert after "New Chat" (notebook icon), else after the leftmost small header control.
-   * referenceNode = insertBefore(wrap, ref) → wrap sits immediately before ref (i.e. after previous sibling).
-   */
   function findLeftHeaderInsertSlot() {
     var newChat =
       findHeaderControlByNeedle("new chat") ||
@@ -451,9 +777,7 @@
       if (r.width < 8 || r.width > 260) continue;
       cands.push({ el: el, left: r.left });
     }
-    cands.sort(function (a, b) {
-      return a.left - b.left;
-    });
+    cands.sort(function (a, b) { return a.left - b.left; });
     if (cands.length && cands[0].el.parentNode) {
       var L = cands[0].el;
       return { parent: L.parentNode, before: L.nextSibling };
@@ -472,61 +796,36 @@
     return null;
   }
 
-  /**
-   * Left-align next to New Chat; hide Chainlit chat profile combobox when present.
-   * Fallbacks: Readme row → start of banner → fixed bar (top-left).
-   */
   function resolveCourseInsertSlot() {
     var profileCombobox = findHeaderComboboxButton();
     var leftSlot = findLeftHeaderInsertSlot();
     if (leftSlot && leftSlot.parent) {
-      return {
-        profileCombobox: profileCombobox,
-        headerSlot: leftSlot,
-        useBodyFallback: false,
-      };
+      return { profileCombobox: profileCombobox, headerSlot: leftSlot, useBodyFallback: false };
     }
-
     var readme = findHeaderControlByNeedle("readme");
     if (readme && readme.parentNode) {
-      return {
-        profileCombobox: profileCombobox,
-        headerSlot: { parent: readme.parentNode, before: readme },
-        useBodyFallback: false,
-      };
+      return { profileCombobox: profileCombobox, headerSlot: { parent: readme.parentNode, before: readme }, useBodyFallback: false };
     }
-
     var ban = findBannerLikeContainer();
     if (ban) {
-      return {
-        profileCombobox: profileCombobox,
-        headerSlot: { parent: ban, before: ban.firstElementChild },
-        useBodyFallback: false,
-      };
+      return { profileCombobox: profileCombobox, headerSlot: { parent: ban, before: ban.firstElementChild }, useBodyFallback: false };
     }
-
     return { profileCombobox: profileCombobox, headerSlot: null, useBodyFallback: true };
   }
+
+  // -------------------------------------------------------------------------
+  // Course wrap: build / reuse, using custom dropdowns
+  // -------------------------------------------------------------------------
 
   function attachCourseWrapInteractionGuard(wrap) {
     if (!wrap || wrap._ollixInteractionGuard) return;
     wrap._ollixInteractionGuard = true;
-    wrap.addEventListener(
-      "pointerdown",
-      function () {
-        wrap.setAttribute("data-ollix-header-selecting", "1");
-      },
-      true
-    );
-    wrap.addEventListener(
-      "pointerup",
-      function () {
-        setTimeout(function () {
-          wrap.removeAttribute("data-ollix-header-selecting");
-        }, 750);
-      },
-      true
-    );
+    wrap.addEventListener("pointerdown", function () {
+      wrap.setAttribute("data-ollix-header-selecting", "1");
+    }, true);
+    wrap.addEventListener("pointerup", function () {
+      setTimeout(function () { wrap.removeAttribute("data-ollix-header-selecting"); }, 750);
+    }, true);
   }
 
   function courseWrapPlacementOk(wrap, headerSlot, useBodyFallback) {
@@ -543,6 +842,17 @@
     return false;
   }
 
+  function ensureAssistantSubCustomSelect(wrap) {
+    // Return existing or create new assistant custom select
+    if (wrap._ollixAsstCs) return wrap._ollixAsstCs;
+    var asstCs = makeCustomSelect("Which assistant?", "ollix-cs-assistant");
+    asstCs.el.setAttribute("data-ollix-assistant-sub", "1");
+    asstCs.el.style.display = "none";
+    wrap.appendChild(asstCs.el);
+    wrap._ollixAsstCs = asstCs;
+    return asstCs;
+  }
+
   function ensureCourseWrap(headerSlot, useBodyFallback) {
     var wrap = findCourseWrap();
     if (!wrap) {
@@ -551,29 +861,33 @@
       wrap.className = "ollix-student-course-wrap ollix-student-assistant-wrap";
       wrap.setAttribute("data-ollix-student-header", "1");
       wrap.setAttribute("data-ollix-header-assistant", "1");
-      var sel = document.createElement("select");
-      sel.setAttribute("data-ollix-class-select", "1");
-      sel.className = "ollix-student-course-select ollix-student-assistant-select ollix-header-class-select";
-      sel.setAttribute("aria-label", "Class");
-      wrap.appendChild(sel);
-      ensureAssistantSubSelect(wrap);
+
+      var classCs = makeCustomSelect("Select class", "ollix-cs-class");
+      classCs.el.setAttribute("data-ollix-class-select", "1");
+      wrap.appendChild(classCs.el);
+      wrap._ollixClassCs = classCs;
+
+      ensureAssistantSubCustomSelect(wrap);
     } else {
       wrap.classList.add("ollix-student-assistant-wrap");
       wrap.setAttribute("data-ollix-header-assistant", "1");
-      var primary = wrap.querySelector("select:not([data-ollix-assistant-sub])");
-      if (primary && !primary.getAttribute("data-ollix-class-select")) {
-        primary.setAttribute("data-ollix-class-select", "1");
-        primary.classList.add("ollix-header-class-select");
-        primary.setAttribute("aria-label", "Class");
+      if (!wrap._ollixClassCs) {
+        var classCs2 = makeCustomSelect("Select class", "ollix-cs-class");
+        classCs2.el.setAttribute("data-ollix-class-select", "1");
+        wrap.insertBefore(classCs2.el, wrap.firstChild);
+        wrap._ollixClassCs = classCs2;
       }
-      ensureAssistantSubSelect(wrap);
+      ensureAssistantSubCustomSelect(wrap);
     }
+
     attachCourseWrapInteractionGuard(wrap);
+
     if (courseWrapPlacementOk(wrap, headerSlot, useBodyFallback)) {
       if (useBodyFallback) wrap.classList.add("ollix-student-course-fallback");
       else wrap.classList.remove("ollix-student-course-fallback");
       return { wrap: wrap };
     }
+
     if (headerSlot && headerSlot.parent) {
       wrap.classList.remove("ollix-student-course-fallback");
       var p = headerSlot.parent;
@@ -587,77 +901,63 @@
     return { wrap: wrap };
   }
 
-  function ensureAssistantSubSelect(wrap) {
-    var sub = wrap.querySelector("select[data-ollix-assistant-sub]");
-    if (!sub) {
-      sub = document.createElement("select");
-      sub.setAttribute("data-ollix-assistant-sub", "1");
-      sub.className = "ollix-student-course-select ollix-student-assistant-select ollix-header-assistant-only";
-      sub.setAttribute("aria-label", "Assistant");
-      sub.style.display = "none";
-      wrap.appendChild(sub);
-    }
-    return sub;
-  }
+  // -------------------------------------------------------------------------
+  // Populate custom dropdowns
+  // -------------------------------------------------------------------------
 
-  function populateAssistantOptions(asstSel, assistants, curAssistantId) {
-    if (!asstSel) return;
-    asstSel.innerHTML = "";
-    var ph = document.createElement("option");
-    ph.value = "";
-    ph.textContent = "Which assistant?";
-    if (!curAssistantId) ph.selected = true;
-    asstSel.appendChild(ph);
+  function populateAssistantOptions(asstCs, assistants, curAssistantId) {
+    if (!asstCs) return;
+    var items = [{ value: "", label: "Which assistant?", placeholder: true }];
     for (var i = 0; i < assistants.length; i++) {
       var a = assistants[i];
       if (!a || !a.id) continue;
-      var o = document.createElement("option");
-      o.value = a.id;
-      o.textContent = a.name || a.id;
-      if (a.id === curAssistantId) o.selected = true;
-      asstSel.appendChild(o);
+      items.push({ value: a.id, label: a.name || a.id });
     }
+    asstCs.populate(items);
+    if (curAssistantId) asstCs.setValue(curAssistantId);
   }
 
   function bindClassAssistantHandlers(wrap, getContextsFn) {
-    var classSel = wrap.querySelector("select[data-ollix-class-select]");
-    var asstSel = wrap.querySelector("select[data-ollix-assistant-sub]");
-    if (!classSel || !asstSel) return;
-    if (!classSel._ollixClassBound) {
-      classSel._ollixClassBound = true;
-      classSel.addEventListener("change", function () {
-        var v = classSel.value;
+    var classCs = wrap._ollixClassCs;
+    var asstCs  = wrap._ollixAsstCs;
+    if (!classCs || !asstCs) return;
+
+    if (!classCs._ollixBound) {
+      classCs._ollixBound = true;
+      classCs.onChange(function (v) {
         if (!v) return;
         var contexts = getContextsFn();
         var ctx = null;
         for (var i = 0; i < contexts.length; i++) {
-          if (contexts[i].id === v) ctx = contexts[i];
+          if (contexts[i].id === v) { ctx = contexts[i]; break; }
         }
         var asst = ctx && ctx.assistants ? ctx.assistants : [];
-        var opt = classSel.options[classSel.selectedIndex];
-        var label = opt ? opt.textContent : "";
+        var label = classCs.el.querySelector(".ollix-cs-trigger-text").textContent || "";
         sessionStorage.setItem(STORAGE_CURRENT_COURSE_ID, v);
         sessionStorage.setItem(STORAGE_CURRENT_COURSE_TITLE, label);
         if (asst.length === 0) {
-          asstSel.style.display = "none";
+          asstCs.el.style.display = "none";
+          classCs.setLoading(true);
           submitChatCommand("/course " + v);
           return;
         }
         if (asst.length === 1) {
-          asstSel.style.display = "none";
+          asstCs.el.style.display = "none";
+          classCs.setLoading(true);
           submitChatCommand("/pick " + v + " " + asst[0].id);
           return;
         }
-        asstSel.style.display = "inline-flex";
-        populateAssistantOptions(asstSel, asst, "");
+        asstCs.el.style.display = "inline-flex";
+        populateAssistantOptions(asstCs, asst, "");
       });
     }
-    if (!asstSel._ollixAsstBound) {
-      asstSel._ollixAsstBound = true;
-      asstSel.addEventListener("change", function () {
-        var a = asstSel.value;
-        var c = classSel.value;
+
+    if (!asstCs._ollixBound) {
+      asstCs._ollixBound = true;
+      asstCs.onChange(function (a) {
+        var c = classCs.getValue();
         if (!a || !c) return;
+        asstCs.setLoading(true);
         submitChatCommand("/pick " + c + " " + a);
       });
     }
@@ -665,60 +965,50 @@
 
   function populateStudentHeaderSelectors(wrap, contexts, curCourseId, curAssistantId) {
     if (!wrap) return;
-    var classSel = wrap.querySelector("select[data-ollix-class-select]");
-    var asstSel = ensureAssistantSubSelect(wrap);
-    if (!classSel) return;
+    var classCs = wrap._ollixClassCs;
+    var asstCs  = ensureAssistantSubCustomSelect(wrap);
+    if (!classCs) return;
 
     var nextSig = JSON.stringify(contexts) + "|" + curCourseId + "|" + curAssistantId;
     if (wrap.getAttribute("data-ollix-header-sig") === nextSig) return;
     wrap.setAttribute("data-ollix-header-sig", nextSig);
 
-    classSel.innerHTML = "";
+    var items = [];
     if (!contexts.length) {
-      var o0 = document.createElement("option");
-      o0.value = "";
-      o0.textContent = "No classes available";
-      o0.disabled = true;
-      o0.selected = true;
-      classSel.appendChild(o0);
-      asstSel.style.display = "none";
-      asstSel.innerHTML = "";
+      items.push({ value: "", label: "No classes available", placeholder: true, disabled: true });
+      classCs.populate(items);
+      asstCs.el.style.display = "none";
       return;
     }
-    var phc = document.createElement("option");
-    phc.value = "";
-    phc.textContent = "Select class";
-    if (!curCourseId) phc.selected = true;
-    classSel.appendChild(phc);
+
+    items.push({ value: "", label: "Select class", placeholder: true });
     for (var i = 0; i < contexts.length; i++) {
       var c = contexts[i];
       if (!c || !c.id) continue;
-      var o = document.createElement("option");
-      o.value = c.id;
-      o.textContent = c.title || c.id;
-      if (c.id === curCourseId) o.selected = true;
-      classSel.appendChild(o);
+      items.push({ value: c.id, label: c.title || c.id });
     }
+    classCs.populate(items);
+    if (curCourseId) classCs.setValue(curCourseId);
 
     var ctxSel = null;
     for (var j = 0; j < contexts.length; j++) {
-      if (contexts[j].id === curCourseId) ctxSel = contexts[j];
+      if (contexts[j].id === curCourseId) { ctxSel = contexts[j]; break; }
     }
     var nAsst = ctxSel && ctxSel.assistants ? ctxSel.assistants.length : 0;
     if (nAsst > 1) {
-      asstSel.style.display = "inline-flex";
-      populateAssistantOptions(asstSel, ctxSel.assistants, curAssistantId);
+      asstCs.el.style.display = "inline-flex";
+      populateAssistantOptions(asstCs, ctxSel.assistants, curAssistantId);
     } else {
-      asstSel.style.display = "none";
-      asstSel.innerHTML = "";
+      asstCs.el.style.display = "none";
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Main injection entry point
+  // -------------------------------------------------------------------------
+
   function injectStudentCourseSelector() {
-    if (isLoginPage()) {
-      cleanupStudentHeaderUi();
-      return;
-    }
+    if (isLoginPage()) { cleanupStudentHeaderUi(); return; }
     var role = getRole();
     if (role !== "student" && role !== "teacher" && role !== "admin") {
       cleanupStudentHeaderUi();
@@ -727,16 +1017,12 @@
 
     var active = document.activeElement;
     var existingWrap = findCourseWrap();
-    if (existingWrap && existingWrap.getAttribute("data-ollix-header-selecting")) {
-      return;
-    }
-    if (existingWrap && active && existingWrap.contains(active)) {
-      return;
-    }
+    if (existingWrap && existingWrap.getAttribute("data-ollix-header-selecting")) return;
+    if (existingWrap && active && existingWrap.contains(active)) return;
 
     var contexts = mergeAssistantMarkersIntoContexts(parseStudentContexts());
     var curCourse = readCurrentCourseFromMarkers();
-    var curAsst = readCurrentAssistantFromMarkers();
+    var curAsst   = readCurrentAssistantFromMarkers();
     var slot = resolveCourseInsertSlot();
 
     if (slot.profileCombobox) slot.profileCombobox.classList.add("ollix-hide-chainlit-profile");
@@ -748,29 +1034,97 @@
     });
   }
 
+  // -------------------------------------------------------------------------
+  // Scheduling / MutationObserver
+  // -------------------------------------------------------------------------
+
   var debounceId = null;
+  var _lastChatsJson = null;
+
   function scheduleInject() {
     if (debounceId) return;
     debounceId = setTimeout(function () {
       debounceId = null;
-      if (isLoginPage()) {
-        cleanupForLoginPage();
-        return;
+      if (isLoginPage()) { cleanupForLoginPage(); scrubAuthErrorToasts(); return; }
+      var currentRole = getRole();
+      if (currentRole === "student") {
+        applyStudentMode();
+      } else {
+        clearStudentMode();
       }
       injectOllixDock();
       injectStudentCourseSelector();
+      interceptReadmeButton();
+      // Update the Chats section — readRecentChats() scans the DOM for new markers.
+      // updateChatsSection() has its own signature guard so it only touches the DOM
+      // when the data actually changes, breaking the MutationObserver feedback loop.
+      var chats = readRecentChats();
+      if (chats !== null) {
+        var json = JSON.stringify(chats);
+        if (json !== _lastChatsJson) {
+          _lastChatsJson = json;
+          updateChatsSection(chats);
+        }
+      }
     }, 320);
   }
 
+  // -------------------------------------------------------------------------
+  // Auto-resume a chat after fresh-page navigation
+  // -------------------------------------------------------------------------
+
+  function checkAndResume() {
+    var chatId = sessionStorage.getItem("ollix_resume_chat_id");
+    if (!chatId) return;
+    sessionStorage.removeItem("ollix_resume_chat_id");
+
+    // Wait until the chat textarea is ready and the session is authenticated,
+    // then submit /openchat exactly once. Retry for up to 30 s.
+    var attempts = 0;
+    var submitted = false;
+    var id = setInterval(function () {
+      if (submitted) { clearInterval(id); return; }
+      attempts++;
+      if (attempts > 60) { clearInterval(id); return; }
+      var role = getRole();
+      if (!role) return;
+      var input = document.getElementById("chat-input") || document.querySelector("textarea");
+      if (!input) return;
+      // Textarea exists and session is live — submit once, then stop polling
+      submitted = true;
+      clearInterval(id);
+      setTimeout(function () {
+        submitChatCommand("/openchat " + chatId);
+      }, 400);
+    }, 500);
+  }
+
+  function interceptReadmeButton() {
+    var role = getRole();
+    if (!role || isLoginPage()) return;
+    var all = queryShadowDeepAll("button, a[role='button'], [role='button']");
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el._ollixReadmeHooked) continue;
+      var label = (el.getAttribute("aria-label") || el.textContent || "").trim().toLowerCase();
+      if (label === "readme") {
+        el._ollixReadmeHooked = true;
+        el.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          submitChatCommand("/help");
+        }, true);
+      }
+    }
+  }
+
   function init() {
+    checkAndResume();
     scheduleInject();
     var observer = new MutationObserver(scheduleInject);
     observer.observe(document.body, { childList: true, subtree: true });
     setInterval(function () {
-      if (isLoginPage()) {
-        cleanupForLoginPage();
-        return;
-      }
+      if (isLoginPage()) { cleanupForLoginPage(); return; }
       injectOllixDock();
     }, 5000);
   }

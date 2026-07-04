@@ -28,11 +28,6 @@ def create_course_assistant(
     model: str = "gpt-3.5-turbo",
 ) -> dict:
     require_admin_or_teacher_in_course(user_id, course_id)
-    if not get_course_students(course_id):
-        raise ValueError(
-            "Enroll a student group into this course before creating an "
-            "assistant. Use the Students panel to assign a cohort first."
-        )
     return ai_models.create_assistant(course_id, name, instructions, user_id, model)
 
 
@@ -81,6 +76,10 @@ def get_user_course_chats(course_id: str, user_id: str) -> list[dict]:
     return ai_models.list_chats_for_course(course_id, user_id)
 
 
+def get_all_user_chats(user_id: str) -> list[dict]:
+    return ai_models.list_chats_for_user(user_id)
+
+
 def add_message_to_chat(chat_id: str, user_id: str, role: str, content: str) -> dict:
     chat = ai_models.get_chat(chat_id)
     if chat is None:
@@ -111,6 +110,9 @@ def generate_chat_response(chat_id: str, user_id: str, user_message: str) -> str
     Verify access, append messages, run local RAG + Ollama. Returns assistant reply text.
     Raises AccessDenied from course layer, ValueError for state errors, and propagates Ollama client errors.
     """
+    import logging
+    log = logging.getLogger("ollix.rag")
+
     chat = ai_models.get_chat(chat_id)
     if chat is None:
         raise ValueError("Chat not found")
@@ -136,12 +138,30 @@ def generate_chat_response(chat_id: str, user_id: str, user_message: str) -> str
 
     ai_models.create_message(chat_id, "user", user_message.strip())
 
+    log.info("[RAG] Query: %r", user_message.strip()[:200])
+
     q_vecs = embed_texts([user_message.strip()])
     query_embedding = q_vecs[0]
     top_raw = retrieve_relevant_chunks(chat["course_id"], query_embedding)
+
+    log.info("[RAG] Total chunks in course: %d | Top-%d scores: %s",
+             len(top_raw),
+             len(top_raw),
+             [(round(s, 3), meta.get("filename","?")) for _, s, meta in top_raw[:10]])
+
     # Only include chunks with meaningful similarity to avoid polluting context with irrelevant text
-    top = [item for item in top_raw if item[1] >= 0.30]
+    SCORE_THRESHOLD = 0.30
+    top = [item for item in top_raw if item[1] >= SCORE_THRESHOLD]
+
+    log.info("[RAG] Chunks above threshold %.2f: %d / %d",
+             SCORE_THRESHOLD, len(top), len(top_raw))
+    for i, (content, score, meta) in enumerate(top):
+        log.info("[RAG] Chunk %d | score=%.3f | file=%r | text=%r",
+                 i + 1, score, meta.get("filename", "?"), content[:200])
+
     context_block = _format_retrieved_context(top) if top else ""
+    if not context_block:
+        log.info("[RAG] No chunks passed threshold — model will use general knowledge only.")
 
     system_prompt = build_system_prompt(
         assistant["name"],
@@ -149,6 +169,9 @@ def generate_chat_response(chat_id: str, user_id: str, user_message: str) -> str
         course_title,
         context_block or None,
     )
+
+    log.info("[RAG] System prompt context section (first 500 chars): %r",
+             system_prompt[:500])
 
     history = ai_models.list_messages(chat_id)
     cap = config.CHAT_HISTORY_MESSAGE_LIMIT

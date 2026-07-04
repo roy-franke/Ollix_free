@@ -11,8 +11,8 @@
         "status": {
             "loading": "Loading...",
             "error": {
-                "default": "An error occurred",
-                "serverConnection": "Could not reach the server"
+                "default": "Login failed. Please check your username and password.",
+                "serverConnection": "Could not reach the server. Please try again."
             }
         }
     },
@@ -21,9 +21,9 @@
             "title": "Login to access the app",
             "form": {
                 "email": {
-                    "label": "Email address",
-                    "required": "email is a required field",
-                    "placeholder": "me@example.com"
+                    "label": "Username",
+                    "required": "username is a required field",
+                    "placeholder": "Enter your username"
                 },
                 "password": {
                     "label": "Password",
@@ -37,19 +37,19 @@
                 }
             },
             "errors": {
-                "default": "Unable to sign in",
-                "signin": "Try signing in with a different account",
-                "oauthSignin": "Try signing in with a different account",
-                "redirectUriMismatch": "The redirect URI is not matching the oauth app configuration",
-                "oauthCallback": "Try signing in with a different account",
-                "oauthCreateAccount": "Try signing in with a different account",
-                "emailCreateAccount": "Try signing in with a different account",
-                "callback": "Try signing in with a different account",
-                "oauthAccountNotLinked": "To confirm your identity, sign in with the same account you used originally",
-                "emailSignin": "The e-mail could not be sent",
-                "emailVerify": "Please verify your email, a new email has been sent",
-                "credentialsSignin": "Sign in failed. Check the details you provided are correct",
-                "sessionRequired": "Please sign in to access this page"
+                "default": "Login failed. Please check your username and password.",
+                "signin": "Login failed. Please check your username and password.",
+                "oauthSignin": "Login failed. Please check your username and password.",
+                "redirectUriMismatch": "Login failed. Please check your username and password.",
+                "oauthCallback": "Login failed. Please check your username and password.",
+                "oauthCreateAccount": "Login failed. Please check your username and password.",
+                "emailCreateAccount": "Login failed. Please check your username and password.",
+                "callback": "Login failed. Please check your username and password.",
+                "oauthAccountNotLinked": "Login failed. Please check your username and password.",
+                "emailSignin": "Login failed. Please check your username and password.",
+                "emailVerify": "Login failed. Please check your username and password.",
+                "credentialsSignin": "Login failed. Please check your username and password.",
+                "sessionRequired": "Please sign in to access this page."
             }
         },
         "provider": {

@@ -13,6 +13,8 @@ import {
   RefreshCw,
   CheckCircle,
   XCircle,
+  Search,
+  Trash2,
 } from "lucide-react";
 
 export default function AdminPanel() {
@@ -31,6 +33,7 @@ export default function AdminPanel() {
   const [groupCourseId, setGroupCourseId] = useState("");
   const [groupName, setGroupName] = useState("");
 
+  const [userSearch, setUserSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const prevUpdate = useRef(props._updateId);
 
@@ -77,6 +80,19 @@ export default function AdminPanel() {
   const courses = props.courses || [];
   const teachers = props.teachers || [];
   const studentGroups = props.student_groups || [];
+
+  const filteredUsers = userSearch.trim()
+    ? (() => {
+        const q = userSearch.trim().toLowerCase();
+        return users.filter(
+          (u) =>
+            (u.username || "").toLowerCase().includes(q) ||
+            (u.display_name || "").toLowerCase().includes(q) ||
+            (u.role || "").toLowerCase().includes(q) ||
+            (u.student_group || "").toLowerCase().includes(q)
+        );
+      })()
+    : users;
 
   const sel =
     "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus:outline-none focus:ring-1 focus:ring-ring";
@@ -140,15 +156,30 @@ export default function AdminPanel() {
           <Card>
             <CardHeader className="py-3 px-4">
               <CardTitle className="text-sm font-medium">
-                Users ({users.length})
+                Users (
+                {userSearch.trim() && filteredUsers.length !== users.length
+                  ? `${filteredUsers.length} of ${users.length}`
+                  : users.length}
+                )
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-3 pt-0">
+            <CardContent className="px-4 pb-3 pt-0 flex flex-col gap-2">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+                <Input
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search by name, username, role or group…"
+                  className="h-8 text-sm pl-8"
+                />
+              </div>
               {users.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No users yet.</p>
+              ) : filteredUsers.length === 0 ? (
+                <p className="text-sm text-muted-foreground italic">No users match your search.</p>
               ) : (
                 <div className="flex flex-col gap-1 max-h-52 overflow-y-auto">
-                  {users.map((u) => (
+                  {filteredUsers.map((u) => (
                     <div
                       key={u.id}
                       className="flex items-center justify-between text-sm py-1 border-b last:border-0"
@@ -163,6 +194,11 @@ export default function AdminPanel() {
                         <Badge variant="outline" className="text-[10px] px-1.5">
                           {u.role}
                         </Badge>
+                        {u.student_group && (
+                          <Badge variant="secondary" className="text-[10px] px-1.5">
+                            {u.student_group}
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -260,14 +296,33 @@ export default function AdminPanel() {
                   {courses.map((c) => (
                     <div
                       key={c.id}
-                      className="text-sm py-1.5 border-b last:border-0"
+                      className="flex items-start justify-between gap-2 py-1.5 border-b last:border-0"
                     >
-                      <span className="font-medium">{c.title}</span>
-                      {c.description && (
-                        <p className="text-xs text-muted-foreground truncate">
-                          {c.description}
-                        </p>
-                      )}
+                      <div className="min-w-0">
+                        <span className="text-sm font-medium">{c.title}</span>
+                        {c.description && (
+                          <p className="text-xs text-muted-foreground truncate">
+                            {c.description}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 flex-shrink-0 text-white/70 hover:text-white hover:bg-white/10"
+                        title={`Delete "${c.title}"`}
+                        disabled={busy}
+                        onClick={() => {
+                          if (confirm(`Delete course "${c.title}"? This cannot be undone.`)) {
+                            doAction("admin_panel_delete_course", {
+                              course_id: c.id,
+                              course_title: c.title,
+                            });
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                   ))}
                 </div>

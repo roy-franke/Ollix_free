@@ -1,6 +1,7 @@
 from auth.models import get_user, get_user_by_username
 from courses.models import (
     create_course,
+    delete_course,
     assign_teacher,
     assign_student,
     assign_students_by_group,
@@ -68,6 +69,12 @@ def unenroll_student_from_course(course_id: str, student_id: str, teacher_id: st
 def get_accessible_courses(user_id: str) -> list[dict]:
     """Get all courses a user can access based on their membership."""
     return get_courses_for_user(user_id)
+
+
+def delete_course_as_admin(course_id: str, admin_id: str) -> bool:
+    """Delete a course and all its data. Admin only."""
+    require_admin(admin_id)
+    return delete_course(course_id)
 
 
 def list_courses_as_admin(admin_id: str) -> list[dict]:
