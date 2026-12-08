@@ -1,0 +1,16 @@
+# Secrets und lokale Konfiguration
+.env
+.env.*
+!.env.example
+
+# Lokale Datenbanken und hochgeladene Dateien
+*.db
+*.sqlite
+*.sqlite3
+.files/
+
+# Python-Artefakte
+__pycache__/
+*.py[cod]
+venv/
+.venv/
